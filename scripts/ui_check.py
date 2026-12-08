@@ -447,6 +447,34 @@ def main() -> int:
                 sorted(z.namelist()) == ["deck/img/red.png", "deck/index.html"],
                 str(z.namelist()),
             )
+            # put a new picture after the title (그림 넣기)
+            red = Path(data) / "red2.png"
+            red.write_bytes(PNG_RED)
+            page.check("[data-edit-mode]")
+            frame = page.locator("iframe[data-frame]").content_frame
+            frame.locator("h1").click()
+            expect(page.locator('[data-op="insert"]')).to_be_enabled()
+            before = page.locator("[data-ver]").inner_text()
+            with page.expect_file_chooser() as chooser:
+                page.click('[data-op="insert"]')
+            chooser.value.set_files(str(red))
+            expect(page.locator("[data-ver]")).not_to_have_text(before, timeout=15000)
+            frame = page.locator("iframe[data-frame]").content_frame
+            expect(frame.locator("h1 + img")).to_be_visible(timeout=10000)
+            page.wait_for_timeout(500)
+            check(
+                "F: a picture put in after the title shows",
+                frame.locator("h1 + img").evaluate("img => img.naturalWidth") == 16,
+            )
+            with page.expect_download() as dl:
+                page.click("[data-download]")
+            z = zipfile.ZipFile(io.BytesIO(Path(dl.value.path()).read_bytes()))
+            added = [n for n in z.namelist() if n.startswith("deck/img/up-")]
+            check(
+                "F: and is in the downloaded zip",
+                len(added) == 1 and added[0].removeprefix("deck/") in z.read("deck/index.html").decode(),
+                str(z.namelist()),
+            )
             # ── H ─────────────────────────────────────────────────────
             over_file = Path(data) / "overflow.html"
             over_file.write_text(OVERFLOW, encoding="utf-8")

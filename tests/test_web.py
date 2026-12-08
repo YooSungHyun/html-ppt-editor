@@ -389,3 +389,44 @@ def test_a_refused_or_undone_zip_picture_is_not_in_the_download(client):
     assert names() == ["img/a.png", "index.html"]  # undone: the new picture is not downloaded
     client.post(f"/docs/{doc}/redo", headers=ORIGIN)
     assert any(n.startswith("img/up-") for n in names())  # and back with redo
+
+
+def test_insert_a_picture_after_the_picked_element_in_html_and_zip(client):
+    src = (FIX / "slides.html").read_text(encoding="utf-8")
+    doc = _upload(client, "slides.html", src.encode())
+    k, e = next(
+        (k, e)
+        for k, e in enumerate(htmldoc.elements(src))
+        if e.tag == "h2" and "아쉬운 점" in src[e.start : e.end]
+    )
+    r = client.post(
+        f"/docs/{doc}/insert-image",
+        data={"k": str(k), "key": e.key},
+        files={"file": ("p.png", PNG, "image/png")},
+        headers=ORIGIN,
+    )
+    assert r.status_code == 200 and r.json()["select"] is not None
+    out = client.get(f"/docs/{doc}/download").content.decode()
+    assert '<h2>아쉬운 점</h2>\n  <img src="data:image/png;base64,iVBOR' in out
+    page = b"<html><body><h1>t</h1></body></html>"
+    zdoc = _upload(client, "deck.zip", _zip({"index.html": page}), "application/zip")
+    e = htmldoc.elements(page.decode())[0]
+    assert (
+        client.post(
+            f"/docs/{zdoc}/insert-image",
+            data={"k": "0", "key": e.key},
+            files={"file": ("p.png", PNG + b"3", "image/png")},
+            headers=ORIGIN,
+        ).status_code
+        == 200
+    )
+    got = zipfile.ZipFile(io.BytesIO(client.get(f"/docs/{zdoc}/download").content))
+    new = next(n for n in got.namelist() if n.startswith("img/up-"))
+    assert got.read(new) == PNG + b"3" and f'<h1>t</h1><img src="{new}"'.encode() in got.read("index.html")
+    stale = client.post(
+        f"/docs/{zdoc}/insert-image",
+        data={"k": "0", "key": "f" * 12},
+        files={"file": ("p.png", PNG + b"4", "image/png")},
+        headers=ORIGIN,
+    )
+    assert stale.status_code == 409

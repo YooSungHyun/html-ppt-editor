@@ -266,6 +266,7 @@
   });
 
   // ── the picked element ────────────────────────────────────────────
+  var imageMode = "image";
   function setOpsBusy(on) {
     document.querySelectorAll("[data-op]").forEach(function (b) { b.disabled = on; });
   }
@@ -283,7 +284,11 @@
       var op = b.getAttribute("data-op");
       if (!picked) return;
       if (op === "clear") { setPicked(null); toFrame({ kind: "select", k: null }); return; }
-      if (op === "image") { $("[data-image-file]").click(); return; }
+      if (op === "image" || op === "insert") {
+        imageMode = op; // swap the picked picture, or put a new one after the picked element
+        $("[data-image-file]").click();
+        return;
+      }
       var target = picked;
       setOpsBusy(true); // until the next version is drawn and tells which element is picked there
       post("/element", { k: target.k, key: target.key, op: op })
@@ -305,8 +310,8 @@
       data.append("key", target.key);
       data.append("file", blob, file.name);
       setOpsBusy(true);
-      post("/image", data, true)
-        .then(function () { reselect = target.k; })
+      post(imageMode === "insert" ? "/insert-image" : "/image", data, true)
+        .then(function (d) { reselect = imageMode === "insert" ? d.select : target.k; })
         .catch(function (err) { setOpsBusy(false); flash(err.message); });
     });
   });

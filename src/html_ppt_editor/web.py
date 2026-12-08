@@ -257,6 +257,32 @@ def create_app(
             return error
         return {"v": store.version(done[0])}
 
+    @app.post("/docs/{doc_id}/insert-image")
+    async def insert_image(
+        doc_id: str, k: int = Form(...), key: str = Form(...), file: UploadFile = File(...)
+    ):
+        data = await file.read(files.IMAGE_MAX + 1)
+        meta = store.get(doc_id)
+        try:
+            address, file_path = files.image_address(meta, data)
+        except files.UploadError as e:
+            return fail(str(e))
+        picked: dict = {}
+
+        def change(text: str):
+            out, did, select = htmldoc.insert_image_after(text, k, key, address)
+            picked["select"] = select
+            if file_path:  # the file goes in under the lock, together with the version that uses it
+                target = store.files_dir(doc_id) / file_path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            return out, [did]
+
+        done, error = human_change(doc_id, change)
+        if error:
+            return error
+        return {"v": store.version(done[0]), "select": picked.get("select")}
+
     def move(doc_id: str, kind: str):
         try:
             meta = store.move(doc_id, kind)

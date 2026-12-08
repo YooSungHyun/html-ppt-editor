@@ -918,3 +918,42 @@ def set_image_src(src: str, k: int, key: str, new_src: str) -> tuple[str, str]:
     alt = re.search(r"""\salt\s*=\s*["']([^"']*)""", start_tag)
     did = f"<img> '{alt.group(1)[:40] if alt and alt.group(1) else '그림'}' 그림 바꿈"
     return src[: e.start] + new_tag + src[nodes[e.node].open_end :], did
+
+
+# ── putting in a new picture ─────────────────────────────────────────
+_INSIDE = {
+    "li",
+    "td",
+    "th",
+    "dt",
+    "dd",
+    "figcaption",
+    "caption",
+}  # a picture goes inside these, not next to them
+
+
+def insert_image_after(
+    src: str, k: int, key: str, address: str, alt: str = ""
+) -> tuple[str, str, int | None]:
+    """Put a new <img> right after picked element k (inside it, at the end, for a list item or a table cell, where a
+    picture next to it would not be valid HTML) → (new source, what was done, the new picture's element index)."""
+    e = locate_element(src, k, key)
+    if '"' in address or "<" in address or ">" in address:
+        raise DocError("그림 주소가 올바르지 않습니다.")
+    tag = f'<img src="{address}" alt="{html.escape(alt, quote=True)}" style="max-width:100%">'
+    nodes = parse(src)
+    node = nodes[e.node]
+    if e.tag in _INSIDE and node.close_start is not None and node.close_start < node.end:  # type: ignore[operator]
+        at = node.close_start
+        new = src[:at] + tag + src[at:]
+    else:
+        own = _own_line(src, e.start, e.end)
+        if own:
+            indent = src[own[0] : e.start]
+            at = e.end + 1 + len(indent)
+            new = src[: e.end] + "\n" + indent + tag + src[e.end :]
+        else:
+            at = e.end
+            new = src[: e.end] + tag + src[e.end :]
+    did = f"<{e.tag}> '{plain(src[e.start : e.end], 40)}' 뒤에 그림 넣음"
+    return new, did, _index_at(new, at)

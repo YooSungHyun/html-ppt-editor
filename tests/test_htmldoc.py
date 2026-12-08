@@ -422,3 +422,37 @@ def test_a_fragment_is_found_by_its_content_when_earlier_ones_moved():
     twice = twice.replace("<h2>석 달 연속<br>늘었습니다</h2>", "<h2>석 달 연속<br>늘었습니다</h2><p>x</p>")
     with pytest.raises(StaleError):  # two places hold it: which one is not known
         htmldoc.patch_fragment(twice, n, "다음 호는 11월 1일에 나옵니다.", "y")
+
+
+# ── insert_image_after ───────────────────────────────────────────────
+def test_insert_picture_after_an_element_on_its_own_line():
+    k, e = _elem(SLIDES, "h2", "아쉬운 점")
+    out, did, sel = htmldoc.insert_image_after(SLIDES, k, e.key, "img/up-0123456789abcdef.png", "새 그림")
+    assert out == SLIDES.replace(
+        "  <h2>아쉬운 점</h2>\n",
+        '  <h2>아쉬운 점</h2>\n  <img src="img/up-0123456789abcdef.png" alt="새 그림" style="max-width:100%">\n',
+    )
+    new = htmldoc.elements(out)[sel]
+    assert new.tag == "img" and "up-0123456789abcdef" in out[new.start : new.end]
+    assert "그림 넣음" in did
+
+
+def test_insert_picture_inside_a_list_item_and_inline():
+    k, e = _elem(SLIDES, "li", "결제 오류가")
+    out, _, sel = htmldoc.insert_image_after(SLIDES, k, e.key, "data:image/png;base64,AAAA")
+    assert (
+        '<li>결제 오류가 두 번 났다<img src="data:image/png;base64,AAAA" alt="" style="max-width:100%"></li>'
+        in out
+    )
+    assert htmldoc.elements(out)[sel].tag == "img"
+    src = "<body><p>a</p><p>b</p></body>"
+    out, _, _ = htmldoc.insert_image_after(src, 0, htmldoc.elements(src)[0].key, "x.png")
+    assert out == '<body><p>a</p><img src="x.png" alt="" style="max-width:100%"><p>b</p></body>'
+
+
+def test_insert_picture_refuses_bad_addresses_and_stale_keys():
+    k, e = _elem(SLIDES, "h2", "아쉬운 점")
+    with pytest.raises(htmldoc.DocError, match="주소"):
+        htmldoc.insert_image_after(SLIDES, k, e.key, 'x.png" onerror="alert(1)')
+    with pytest.raises(StaleError):
+        htmldoc.insert_image_after(SLIDES, k, "0" * 12, "x.png")
