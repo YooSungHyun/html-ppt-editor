@@ -5,6 +5,8 @@
   3. "카드는 모두 몇 장이야?"                            -> an answer, no new version
   4. (a new process, like a restarted server) "처음에 바꾸기 전의 제목 문구로 되돌려줘" -> the original title,
      which only the continued conversation (SDK session) knows
+  5. the conversation record is gone (as after moving the data folder) -> the request still works, in a new
+     conversation, and the record says so
 
 Needs the machine's `claude` login (or ANTHROPIC_API_KEY). Costs a few cents. Exit code 0 when every check holds.
 usage: uv run python scripts/smoke_claude.py [--model claude-sonnet-5-5] [--out results.json]
@@ -135,6 +137,13 @@ def main() -> int:
                 changed_lines(original, store.current(doc)) == [],
             )
         )
+        # 5. the conversation record is gone (a moved data folder): the request still works, in a new conversation
+        store.patch(doc, sdk_session="00000000-0000-4000-8000-000000000000")
+        fifth = asyncio.run(turn(Agent(store, Bus()), store, doc, "카드는 모두 몇 장이야? 고치지 말고 답만 해줘.", args.model))
+        results.append(fifth)
+        notes = [e for e in store.events(doc) if e["type"] == "note"]
+        checks.append(("5: a lost conversation is started again and said", fifth["status"] == "idle" and len(notes) == 1))
+        checks.append(("5: and the answer still says 5", "5" in fifth["reply"]))
         checks.append(("no turn failed", all(not r.get("errors") for r in results)))
 
     report = {"model": args.model, "turns": results, "checks": [{"check": c, "ok": ok} for c, ok in checks]}

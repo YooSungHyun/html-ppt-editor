@@ -335,3 +335,45 @@ def test_deltas_are_published_live_but_not_recorded(tmp_path):
     asyncio.run(go())
     assert [e["text"] for e in seen if e["type"] == "delta"] == ["안", "녕"]
     assert "delta" not in [e["type"] for e in store.events(doc)]
+
+
+def test_a_lost_conversation_is_started_again_once_and_said(tmp_path):
+    from claude_agent_sdk import ResultError  # noqa: F401 - the SDK's own error type for an error result
+
+    store, doc, agent, scripts, log = _setup(tmp_path)
+    store.patch(doc, sdk_session="gone-1234")
+    scripts.append(
+        [
+            (
+                "raise",
+                RuntimeError(
+                    "Claude Code returned an error result: No conversation found with session ID: gone-1234"
+                ),
+            )
+        ]
+    )
+    scripts.append([("init", "fresh-1"), ("text", "카드는 5장입니다."), ("result", 0.01, "fresh-1")])
+    _run_turn(agent, doc, "몇 장이야?")
+    meta = store.get(doc)
+    kinds = [e["type"] for e in store.events(doc)]
+    assert meta["status"] == "idle" and meta["sdk_session"] == "fresh-1"
+    assert (
+        kinds == ["user", "note", "text", "done"] and "이전 대화를 찾지 못해" in store.events(doc)[1]["text"]
+    )
+    assert log["options"].resume is None  # the second attempt starts a new conversation
+
+
+def test_other_failures_are_not_retried(tmp_path):
+    store, doc, agent, scripts, _ = _setup(tmp_path)
+    store.patch(doc, sdk_session="s-1")
+    scripts.append([("raise", RuntimeError("Connection reset"))])
+    scripts.append([("result", 0.0)])  # must not be used
+    _run_turn(agent, doc, "hi")
+    assert store.get(doc)["status"] == "failed" and len(scripts) == 1
+
+
+def test_every_document_shares_one_working_folder(tmp_path):
+    store, doc, agent, scripts, log = _setup(tmp_path)
+    scripts.append([("result", 0.0)])
+    _run_turn(agent, doc, "hi")
+    assert log["options"].cwd == str(tmp_path / "claude-work")

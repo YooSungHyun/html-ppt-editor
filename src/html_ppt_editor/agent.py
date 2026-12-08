@@ -36,6 +36,11 @@ TOOL_NAMES = tuple(
     f"mcp__doc__{n}" for n in ("html_outline", "html_read", "html_search", "html_edit", "html_check")
 )
 RESULT_SHOWN = 1500  # characters of a tool result kept in the conversation record
+LOST_SESSION = "No conversation found"
+LOST_NOTE = (
+    "이 문서의 이전 대화를 찾지 못해(데이터 폴더를 옮겼거나 오래되어 지워졌습니다) 새 대화로 이어 갑니다. "
+    "문서와 판은 그대로이고, Claude 만 앞의 요청들을 기억하지 못합니다."
+)
 NO_SCREEN = (
     "확인하지 못했습니다 — 사용자의 화면이 열려 있지 않거나 아직 이 판을 그리지 못했습니다. "
     "확인했다고 말하지 말고, 화면에서 봐 달라고 알리세요."
@@ -396,9 +401,9 @@ class Agent:
                 message="이 편집기에서는 문서 도구(html_*)만 쓸 수 있습니다 — 파일·셸·웹은 쓸 수 없습니다."
             )
 
-        work = (
-            self.store.dir(doc_id) / "work"
-        )  # an empty folder: the claude process has nothing to look at but the tools
+        # one empty folder for every document: the claude process has nothing to look at but the tools, and the CLI keeps
+        # its conversation records under one ~/.claude/projects folder for this data folder, not one per document
+        work = self.store.root / "claude-work"
         work.mkdir(exist_ok=True)
         return ClaudeAgentOptions(
             model=model, fallback_model=lower_of(model), system_prompt=SYSTEM_PROMPT, tools=[],
@@ -410,83 +415,25 @@ class Agent:
 
     # ── one turn ──
     async def _turn(self, doc_id: str, prompt: str, turn: int, model: str) -> None:
-        from claude_agent_sdk import (
-            AssistantMessage,
-            CLINotFoundError,
-            ResultMessage,
-            StreamEvent,
-            SystemMessage,
-            TextBlock,
-            ToolUseBlock,
-        )
+        from claude_agent_sdk import CLINotFoundError
 
         started = time.monotonic()
-        final = "idle"
-        failed_text = ""
+        final, failed_text = "idle", ""
         try:
-            meta = self.store.get(doc_id)
-            tools = self.tools(doc_id, turn)
-            options = self.options(doc_id, meta, model, tools)
-            session_before = meta.get("sdk_session")
-            async with self.client_factory(options, tools) as client:
-                self.clients[doc_id] = client
-                await client.query(prompt)
-                async for message in client.receive_response():
-                    if isinstance(message, StreamEvent):
-                        delta = (message.event or {}).get("delta") or {}
-                        if delta.get("type") == "text_delta" and not message.parent_tool_use_id:
-                            self.bus.publish(doc_id, {"type": "delta", "text": delta.get("text", "")})
-                    elif isinstance(message, SystemMessage) and message.subtype == "init":
-                        sid = (message.data or {}).get("session_id")
-                        if sid:
-                            self.store.patch(doc_id, sdk_session=sid)
-                    elif isinstance(message, AssistantMessage):
-                        if message.error:
-                            text = " ".join(b.text for b in message.content if isinstance(b, TextBlock))
-                            failed_text = problem(message.error, text)
-                            continue
-                        for block in message.content:
-                            if isinstance(block, TextBlock) and block.text.strip():
-                                self.log(
-                                    doc_id,
-                                    {
-                                        "type": "text",
-                                        "text": block.text,
-                                        "turn": turn,
-                                        "model": message.model,
-                                    },
-                                )
-                            elif isinstance(block, ToolUseBlock):
-                                self.log(
-                                    doc_id,
-                                    {
-                                        "type": "tool",
-                                        "name": block.name.removeprefix("mcp__doc__"),
-                                        "input": _tool_input(block.input),
-                                        "turn": turn,
-                                    },
-                                )
-                    elif isinstance(message, ResultMessage):
-                        meta = self.store.get(doc_id)
-                        total = float(message.total_cost_usd or 0.0)
-                        same = message.session_id == session_before and session_before is not None
-                        before = meta.get("session_cost")
-                        cost = total - before if same and before is not None and total >= before else total
-                        self.store.patch(
-                            doc_id, sdk_session=message.session_id or meta.get("sdk_session"), session_cost=total,
-                            cost_usd=round(float(meta.get("cost_usd") or 0.0) + cost, 6),
-                        )  # fmt: skip
-                        if doc_id in self.stopping:
-                            final = "stopped"
-                        elif message.is_error and not failed_text:
-                            failed_text = _result_problem(message, self.budget_usd)
+            for attempt in range(2):
+                session = self.store.get(doc_id).get("sdk_session")
+                final, failed_text, raw = await self._attempt(doc_id, prompt, turn, model)
+                lost = session and attempt == 0 and LOST_SESSION in raw and doc_id not in self.stopping
+                if not lost:
+                    break
+                # the conversation this document continued is gone (the data folder moved, or the CLI cleaned it up):
+                # start a new one. The document is as it is; only Claude's memory of the earlier requests is lost.
+                self.store.patch(doc_id, sdk_session=None, session_cost=None)
+                self.log(doc_id, {"type": "note", "text": LOST_NOTE, "turn": turn})
         except CLINotFoundError:
             failed_text = "Claude 실행 파일(claude CLI)을 찾지 못했습니다 — README 의 '준비'를 보고 Claude Code 를 설치·로그인해 주세요."
         except asyncio.CancelledError:
             final = "stopped"
-        except Exception as e:  # noqa: BLE001 - any failure of the claude process ends the turn with its reason shown
-            failed_text = problem(None, f"{type(e).__name__}: {e}") if doc_id not in self.stopping else ""
-            final = "stopped" if doc_id in self.stopping else final
         finally:
             self.clients.pop(doc_id, None)
             self.tasks.pop(doc_id, None)
@@ -522,6 +469,93 @@ class Agent:
                 )
             except StoreError:
                 pass  # the document was deleted meanwhile
+
+    async def _attempt(self, doc_id: str, prompt: str, turn: int, model: str) -> tuple[str, str, str]:
+        """One conversation with the claude process → (final status, the failure to show, the raw failure text)."""
+        from claude_agent_sdk import (
+            AssistantMessage,
+            CLINotFoundError,
+            ResultMessage,
+            StreamEvent,
+            SystemMessage,
+            TextBlock,
+            ToolUseBlock,
+        )
+
+        final, failed_text, raw = "idle", "", ""
+        meta = self.store.get(doc_id)
+        tools = self.tools(doc_id, turn)
+        options = self.options(doc_id, meta, model, tools)
+        session_before = meta.get("sdk_session")
+        try:
+            async with self.client_factory(options, tools) as client:
+                self.clients[doc_id] = client
+                await client.query(prompt)
+                async for message in client.receive_response():
+                    if isinstance(message, StreamEvent):
+                        delta = (message.event or {}).get("delta") or {}
+                        if delta.get("type") == "text_delta" and not message.parent_tool_use_id:
+                            self.bus.publish(doc_id, {"type": "delta", "text": delta.get("text", "")})
+                    elif isinstance(message, SystemMessage) and message.subtype == "init":
+                        sid = (message.data or {}).get("session_id")
+                        if sid:
+                            self.store.patch(doc_id, sdk_session=sid)
+                    elif isinstance(message, AssistantMessage):
+                        if message.error:
+                            raw = " ".join(b.text for b in message.content if isinstance(b, TextBlock))
+                            failed_text = problem(message.error, raw)
+                            continue
+                        for block in message.content:
+                            if isinstance(block, TextBlock) and block.text.strip():
+                                self.log(
+                                    doc_id,
+                                    {
+                                        "type": "text",
+                                        "text": block.text,
+                                        "turn": turn,
+                                        "model": message.model,
+                                    },
+                                )
+                            elif isinstance(block, ToolUseBlock):
+                                self.log(
+                                    doc_id,
+                                    {
+                                        "type": "tool",
+                                        "name": block.name.removeprefix("mcp__doc__"),
+                                        "input": _tool_input(block.input),
+                                        "turn": turn,
+                                    },
+                                )
+                    elif isinstance(message, ResultMessage):
+                        meta = self.store.get(doc_id)
+                        total = float(message.total_cost_usd or 0.0)
+                        same = message.session_id == session_before and session_before is not None
+                        before = meta.get("session_cost")
+                        cost = total - before if same and before is not None and total >= before else total
+                        self.store.patch(
+                            doc_id, sdk_session=message.session_id or meta.get("sdk_session"), session_cost=total,
+                            cost_usd=round(float(meta.get("cost_usd") or 0.0) + cost, 6),
+                        )  # fmt: skip
+                        if doc_id in self.stopping:
+                            final = "stopped"
+                        elif message.is_error and not failed_text:
+                            raw = (
+                                " ".join(str(e) for e in (message.errors or []))
+                                + " "
+                                + str(message.result or "")
+                            )
+                            failed_text = _result_problem(message, self.budget_usd)
+        except (CLINotFoundError, asyncio.CancelledError):
+            raise
+        except Exception as e:  # noqa: BLE001 - any failure of the claude process ends the turn with its reason shown
+            raw = f"{type(e).__name__}: {e}"
+            if doc_id in self.stopping:
+                final, failed_text = "stopped", ""
+            else:
+                failed_text = problem(None, raw)
+        finally:
+            self.clients.pop(doc_id, None)
+        return final, failed_text, raw
 
 
 def _tool_input(inp: dict) -> str:
