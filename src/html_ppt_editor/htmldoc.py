@@ -379,9 +379,14 @@ def clean_fragment(new: str, old: str) -> str:
 def locate(src: str, n: int, old: str) -> Fragment:
     """Fragment n of the source, if it still holds exactly what the preview showed (old)."""
     frags = fragments(src)
-    if not 0 <= n < len(frags) or src[frags[n].inner : frags[n].inner_end] != old:
-        raise StaleError("그 사이 문서가 바뀌었습니다 — 화면을 새로 그린 뒤 다시 고쳐 주세요.")
-    return frags[n]
+    if 0 <= n < len(frags) and src[frags[n].inner : frags[n].inner_end] == old:
+        return frags[n]
+    # the document changed meanwhile (Claude added or removed something before it): the piece is still found if
+    # exactly one fragment holds exactly what the preview showed
+    same = [f for f in frags if src[f.inner : f.inner_end] == old]
+    if len(same) == 1:
+        return same[0]
+    raise StaleError("그 사이 문서가 바뀌었습니다 — 화면을 새로 그린 뒤 다시 고쳐 주세요.")
 
 
 def patch_fragment(src: str, n: int, old: str, new: str) -> str:

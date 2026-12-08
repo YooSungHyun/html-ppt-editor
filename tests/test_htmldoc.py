@@ -404,3 +404,21 @@ def test_plain_keeps_words_whole_across_formatting_tags():
         htmldoc.plain("<p>매주 <b>금요일</b> <i>저녁 9시</i>까지</p><p>둘째</p>")
         == "매주 금요일 저녁 9시까지 둘째"
     )
+
+
+def test_a_fragment_is_found_by_its_content_when_earlier_ones_moved():
+    texts = _frag_texts(CARD)
+    n = texts.index("다음 호는 11월 1일에 나옵니다.")
+    shifted = CARD.replace(
+        "<h2>석 달 연속<br>늘었습니다</h2>",
+        "<h2>석 달 연속<br>늘었습니다</h2>\n    <p>Claude 가 넣은 문단</p>",
+    )
+    out = htmldoc.patch_fragment(shifted, n, "다음 호는 11월 1일에 나옵니다.", "다음 호는 곧 나옵니다.")
+    assert out == shifted.replace("다음 호는 11월 1일에 나옵니다.", "다음 호는 곧 나옵니다.")
+    twice = CARD.replace(
+        "<p>다음 호는 11월 1일에 나옵니다.</p>",
+        "<p>다음 호는 11월 1일에 나옵니다.</p><p>다음 호는 11월 1일에 나옵니다.</p>",
+    )
+    twice = twice.replace("<h2>석 달 연속<br>늘었습니다</h2>", "<h2>석 달 연속<br>늘었습니다</h2><p>x</p>")
+    with pytest.raises(StaleError):  # two places hold it: which one is not known
+        htmldoc.patch_fragment(twice, n, "다음 호는 11월 1일에 나옵니다.", "y")

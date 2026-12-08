@@ -205,7 +205,7 @@ def create_app(
             out = htmldoc.patch_fragment(text, n, old, new)
             if out == text:
                 return text, []
-            frag = htmldoc.fragments(text)[n]
+            frag = htmldoc.locate(text, n, old)  # (found by its content if the document changed meanwhile)
             after = out[frag.inner : frag.inner_end + len(out) - len(text)]
             was, now = htmldoc.plain(old, 50), htmldoc.plain(after, 50)
             return out, [f"<{frag.tag}> '{was}' → '{now}'" + (" (꾸밈만 바뀜)" if was == now else "")]

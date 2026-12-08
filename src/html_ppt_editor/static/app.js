@@ -24,6 +24,8 @@
   var frameV = S.v;
   var view = null;
   var viewTimer = null;
+  var typing = false; // a piece of text is open for typing in the preview: a redraw waits
+  var waitingV = null;
 
   // ── talking to the server ─────────────────────────────────────────
   function post(path, body, isForm) {
@@ -113,6 +115,7 @@
         line("error", e.text);
         break;
       case "stopped":
+      case "note":
         line("note", e.text);
         break;
       case "done":
@@ -181,6 +184,10 @@
   function showVersion(v, can) {
     if (can) setCan(can);
     if (v == null || v === frameV) return;
+    if (typing) {
+      waitingV = v; // drawn when the typing ends
+      return;
+    }
     frameV = v;
     var label = $("[data-ver]");
     label.textContent = "판 " + v;
@@ -215,7 +222,17 @@
       else if (picked) setPicked(null); // a new version: the old pick may point elsewhere now
     } else if (m.kind === "select") {
       setPicked(m.el ? Object.assign({ v: m.v }, m.el) : null);
+      setOpsBusy(false);
+    } else if (m.kind === "editing") {
+      typing = !!m.on;
+      if (!typing && waitingV != null) {
+        var v = waitingV;
+        waitingV = null;
+        showVersion(v);
+      }
     } else if (m.kind === "patch") {
+      typing = false;
+      waitingV = null; // the saved text makes a newer version, which is drawn when it comes
       if (typeof m.n !== "number" || typeof m.old !== "string" || typeof m.new !== "string") return;
       post("/patch", { n: m.n, old: m.old, new: m.new })
         .then(function (d) { if (!d.changed) reload(); })
@@ -237,6 +254,9 @@
   });
 
   // ── the picked element ────────────────────────────────────────────
+  function setOpsBusy(on) {
+    document.querySelectorAll("[data-op]").forEach(function (b) { b.disabled = on; });
+  }
   function setPicked(el) {
     picked = el;
     var box = $("[data-picked]");
@@ -253,12 +273,13 @@
       if (op === "clear") { setPicked(null); toFrame({ kind: "select", k: null }); return; }
       if (op === "image") { $("[data-image-file]").click(); return; }
       var target = picked;
+      setOpsBusy(true); // until the next version is drawn and tells which element is picked there
       post("/element", { k: target.k, key: target.key, op: op })
         .then(function (d) {
-          if (op === "del") setPicked(null);
+          if (op === "del") { setPicked(null); setOpsBusy(false); }
           else reselect = d.select;
         })
-        .catch(function (err) { flash(err.message); });
+        .catch(function (err) { setOpsBusy(false); flash(err.message); });
     });
   });
   $("[data-image-file]").addEventListener("change", function (ev) {
@@ -271,9 +292,10 @@
       data.append("k", target.k);
       data.append("key", target.key);
       data.append("file", blob, file.name);
+      setOpsBusy(true);
       post("/image", data, true)
         .then(function () { reselect = target.k; })
-        .catch(function (err) { flash(err.message); });
+        .catch(function (err) { setOpsBusy(false); flash(err.message); });
     });
   });
   function shrink(file, done) {

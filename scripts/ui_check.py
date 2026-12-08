@@ -37,18 +37,29 @@ PNG_RED = (
     b"\x19IDATx\x9cc\xf8\xcf\xc0\x80\x17\x8c\x8aF\x05\xa3\x82QA\x02\x00\x0b^\x03\xfd\x8b\x82\x9e\x8a\x00\x00\x00\x00IEND\xaeB`\x82"
 )
 SWIPE = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>넘겨보기 덱</title>
-<style>body{margin:0;font-family:sans-serif}#deck{display:flex;overflow-x:auto;width:420px;scroll-snap-type:x mandatory}
+<style>body{margin:0;font-family:sans-serif}.wrap{width:460px}
+#deck{display:flex;gap:10px;overflow-x:auto;scroll-behavior:smooth;scroll-snap-type:x mandatory}
 .card{flex:0 0 420px;height:260px;scroll-snap-align:start;background:#f3f3f3;border:1px solid #ccc;box-sizing:border-box;padding:20px}
-body[data-mode=swipe] .card{background:#e6f2fb}</style></head>
-<body><div id="deck">
+body[data-mode=swipe] .card{background:#e6f2fb}#pos{font:14px sans-serif}</style></head>
+<body><div class="wrap"><div id="deck">
 <section class="card"><h2>첫째 장</h2></section>
 <section class="card"><h2>둘째 장</h2></section>
 <section class="card"><h2>셋째 장</h2></section>
 <section class="card"><h2>넷째 장</h2></section>
 <section class="card"><h2>다섯째 장</h2><p>여기를 고칩니다</p></section>
 <section class="card"><h2>여섯째 장</h2></section>
-</div>
-<script>var m=null;try{m=localStorage.getItem("mode")}catch(e){}document.body.setAttribute("data-mode",m||"grid");</script>
+</div><p id="pos"></p></div>
+<script>
+// like a real card kit: remembers the view in localStorage, keeps a "current card" from the scroll position, and
+// re-fits its zoom on load and when fonts are ready (which resets the layout under a smooth scroll in progress)
+var m=null;try{m=localStorage.getItem("mode")}catch(e){}document.body.setAttribute("data-mode",m||"grid");
+var deck=document.getElementById("deck"),wrap=document.querySelector(".wrap"),cur=0;
+function step(){return deck.querySelector(".card").offsetWidth+10}
+function show(){document.getElementById("pos").textContent=(cur+1)+" / 6"}
+deck.addEventListener("scroll",function(){cur=Math.round(deck.scrollLeft/step());show()},{passive:true});
+function refit(){wrap.style.zoom="";void wrap.offsetWidth;wrap.style.zoom=String(Math.min(1,innerWidth/wrap.offsetWidth))}
+show();refit();addEventListener("load",refit);if(document.fonts&&document.fonts.ready)document.fonts.ready.then(refit);setTimeout(refit,300);
+</script>
 </body></html>
 """
 
@@ -63,6 +74,11 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", default=str(ROOT / ".harness" / "evidence" / "ui"))
     parser.add_argument("--no-claude", action="store_true")
+    parser.add_argument(
+        "--real-deck",
+        default="",
+        help="a card deck built with the card kit: also check that it keeps card 5 over three redraws",
+    )
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -226,16 +242,89 @@ def main() -> int:
             check("D: no picture button for a list item", page.locator('[data-op="image"]').is_hidden())
             check("D: no stop button while nothing runs", page.locator("[data-stop]").is_hidden())
             page.screenshot(path=str(out / "D1-picked.png"))
-            before = page.locator("[data-ver]").inner_text()
-            page.click('[data-op="del"]')
-            expect(page.locator("[data-ver]")).not_to_have_text(
-                before, timeout=15000
-            )  # numbers count every version made
+
+            def op(
+                name: str,
+            ) -> None:  # press an op button and wait until the next version is drawn and picked again
+                before = page.locator("[data-ver]").inner_text()
+                page.click(f'[data-op="{name}"]')
+                expect(page.locator("[data-ver]")).not_to_have_text(before, timeout=15000)
+                if name != "del":
+                    expect(page.locator('[data-op="dup"]')).to_be_enabled(timeout=15000)
+
+            errors_before = page.locator(".ev.error").count()
+            op("up")  # then, without picking again: duplicate, then delete what is picked (the copy)
+            op("dup")
+            frame = page.locator("iframe[data-frame]").content_frame
+            items = frame.locator("li").all_inner_texts()
+            check(
+                "D: after up, duplicate works on the same item without picking again",
+                items[:2] == ["주말 방문이 62%였습니다"] * 2,
+                str(items),
+            )
+            op("del")
+            frame = page.locator("iframe[data-frame]").content_frame
+            items = frame.locator("li").all_inner_texts()
+            check(
+                "D: delete then removes the copy that was picked",
+                len(items) == 3
+                and items[0] == "주말 방문이 62%였습니다"
+                and items[1].startswith("12만 명이 다녀갔습니다"),
+                str(items),
+            )
+            check(
+                "D: no 'changed meanwhile' refusal on the way",
+                page.locator(".ev.error").count() == errors_before,
+            )
+            frame.locator("li", has_text="주말 방문이").click()
+            op("del")
             frame = page.locator("iframe[data-frame]").content_frame
             expect(frame.locator("li", has_text="12만 명")).to_be_visible()
             check(
                 "D: the deleted item is gone from the preview",
                 frame.locator("li", has_text="주말 방문이").count() == 0,
+            )
+
+            # bold on a heading that is bold already says so
+            frame.locator("h2", has_text="석 달 연속").dblclick()
+            expect(frame.locator(".hpe-editing")).to_be_visible()
+            page.keyboard.press("Control+a")
+            frame.locator("#hpe-bar button", has_text="굵게").click()
+            hint_text = frame.locator("#hpe-bar .hpe-hint").inner_text()
+            check(
+                "D: bold on a bold heading explains why nothing changes", "이미 굵게" in hint_text, hint_text
+            )
+            page.keyboard.press("Escape")
+
+            # typing is kept while another change (as Claude's would) redraws the document
+            doc_id = page.url.rsplit("/", 1)[1]
+            frame.locator("p", has_text="다음 호는").dblclick()
+            expect(frame.locator(".hpe-editing")).to_be_visible()
+            page.keyboard.press("Control+End")
+            page.keyboard.type(" 꼭 보세요")
+            src = page.evaluate("async (doc) => (await fetch(`/docs/${doc}/download`)).text()", doc_id)
+            from html_ppt_editor import htmldoc
+
+            texts = [src[f.inner : f.inner_end] for f in htmldoc.fragments(src)]
+            n = texts.index("근거")
+            before = page.locator("[data-ver]").inner_text()
+            page.evaluate(
+                "async ([doc, n]) => fetch(`/docs/${doc}/patch`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({n, old: '근거', new: '근거 자료'})})",
+                [doc_id, n],
+            )
+            page.wait_for_timeout(1500)
+            still = (
+                frame.locator(".hpe-editing").count() == 1
+                and "꼭 보세요" in frame.locator(".hpe-editing").inner_text()
+            )
+            check("D: typing stays open while another change arrives", still)
+            page.keyboard.press("Enter")
+            expect(page.locator("[data-ver]")).not_to_have_text(before, timeout=15000)
+            page.wait_for_timeout(1500)
+            src = page.evaluate("async (doc) => (await fetch(`/docs/${doc}/download`)).text()", doc_id)
+            check(
+                "D: and both changes are in the document",
+                "다음 호는 11월 1일에 나옵니다. 꼭 보세요" in src and "근거 자료" in src,
             )
             check("D: no script errors on the editor page", not page_errors, "; ".join(page_errors))
 
@@ -247,9 +336,10 @@ def main() -> int:
             page.wait_for_url("**/docs/*")
             frame = page.locator("iframe[data-frame]").content_frame
             expect(frame.locator("section.card").first).to_be_visible()
+            page.wait_for_timeout(800)
             f = next(fr for fr in page.frames if "/view/" in fr.url)
             f.evaluate(
-                "() => { localStorage.setItem('mode', 'swipe'); document.getElementById('deck').scrollLeft = 1680; }"
+                "() => { localStorage.setItem('mode', 'swipe'); const d = document.getElementById('deck'); d.scrollTo({left: 4 * (d.querySelector('.card').offsetWidth + 10), behavior: 'instant'}); }"
             )
             page.wait_for_timeout(
                 2500
@@ -260,15 +350,25 @@ def main() -> int:
             page.keyboard.type(" (고침)")
             page.keyboard.press("Enter")
             expect(page.locator("[data-ver]")).to_have_text("판 1", timeout=15000)
-            frame = page.locator("iframe[data-frame]").content_frame
-            expect(frame.locator("p", has_text="(고침)")).to_be_attached()
-            page.wait_for_timeout(800)
-            f = next(fr for fr in page.frames if "/view/" in fr.url)
-            got = f.evaluate(
-                "() => [document.getElementById('deck').scrollLeft, document.body.getAttribute('data-mode')]"
+            positions = []
+            for op in (None, "[data-undo]", "[data-redo]"):  # three redraws in a row
+                if op:
+                    before = page.locator("[data-ver]").inner_text()
+                    page.click(op)
+                    expect(page.locator("[data-ver]")).not_to_have_text(before, timeout=15000)
+                page.wait_for_timeout(2000)
+                f = next(fr for fr in page.frames if "/view/" in fr.url)
+                positions.append(
+                    f.evaluate(
+                        "() => [document.getElementById('pos').textContent, document.body.getAttribute('data-mode')]"
+                    )
+                )
+            check(
+                "E: after three redraws in a row the deck is still on card 5",
+                all(p[0] == "5 / 6" for p in positions),
+                str(positions),
             )
-            check("E: after a redraw the deck is still on card 5", abs(got[0] - 1680) < 5, str(got))
-            check("E: and in the view mode it saved", got[1] == "swipe", str(got))
+            check("E: and in the view mode it saved", all(p[1] == "swipe" for p in positions), str(positions))
             page.screenshot(path=str(out / "E1-swipe-restored.png"))
 
             # ── F ─────────────────────────────────────────────────────
@@ -295,6 +395,61 @@ def main() -> int:
                 sorted(z.namelist()) == ["deck/img/red.png", "deck/index.html"],
                 str(z.namelist()),
             )
+            # ── G (only with --real-deck) ─────────────────────────────
+            if args.real_deck:
+                page.goto(base + "/")
+                page.set_input_files("input[type=file]", args.real_deck)
+                page.wait_for_url("**/docs/*")
+                doc_id = page.url.rsplit("/", 1)[1]
+                frame = page.locator("iframe[data-frame]").content_frame
+                expect(frame.locator("section.card").first).to_be_visible()
+                page.wait_for_timeout(1500)
+                if frame.locator(".viewtog").inner_text().strip() == "넘겨보기":
+                    frame.locator(".viewtog").click()  # the kit's own button: one card at a time
+                page.wait_for_timeout(800)
+                frame.locator("section.card").first.click()
+                for _ in range(4):
+                    page.keyboard.press("ArrowRight")  # the kit's own keys
+                    page.wait_for_timeout(500)
+                page.wait_for_timeout(2500)
+                start_pos = frame.locator("#pos").inner_text()
+                first = frame.locator("section.card h1, section.card h2").first.inner_text().split("\n")[0]
+                page.evaluate(
+                    """async ([doc, text]) => {
+                        const st = await (await fetch(`/docs/${doc}/state`)).json();
+                        return st.v; }""",
+                    [doc_id, first],
+                )
+                # one change by hand through the API (as the editor page does), then undo and redo: three redraws
+                src = page.evaluate("async (doc) => (await fetch(`/docs/${doc}/download`)).text()", doc_id)
+                from html_ppt_editor import htmldoc
+
+                frags = htmldoc.fragments(src)
+                n = next(
+                    i
+                    for i, f in enumerate(frags)
+                    if src[f.inner : f.inner_end].strip() and "<" not in src[f.inner : f.inner_end]
+                )
+                old_text = src[frags[n].inner : frags[n].inner_end]
+                page.evaluate(
+                    "async ([doc, n, o]) => fetch(`/docs/${doc}/patch`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({n, old: o, new: o + ' '})})",
+                    [doc_id, n, old_text],
+                )
+                seen = []
+                for op in (None, "[data-undo]", "[data-redo]"):
+                    if op:
+                        before = page.locator("[data-ver]").inner_text()
+                        page.click(op)
+                        expect(page.locator("[data-ver]")).not_to_have_text(before, timeout=15000)
+                    page.wait_for_timeout(3000)
+                    seen.append(page.locator("iframe[data-frame]").content_frame.locator("#pos").inner_text())
+                check(
+                    "G: the real deck keeps its card over three redraws",
+                    start_pos.startswith("5 /") and all(p == start_pos for p in seen),
+                    f"{start_pos} -> {seen}",
+                )
+                page.screenshot(path=str(out / "G1-real-deck-card5.png"))
+
             page.goto(base + "/")
             page.screenshot(path=str(out / "F1-list.png"))
             browser.close()

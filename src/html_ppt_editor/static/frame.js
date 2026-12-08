@@ -40,7 +40,8 @@
     "#hpe-bar button{all:unset;padding:5px 8px;border-radius:4px;color:#1F2328;cursor:pointer}" +
     "#hpe-bar button:hover,#hpe-bar button:focus-visible{background:#DFF1FA}" +
     "#hpe-bar .hpe-save{background:#2F9BD6;color:#fff}#hpe-bar .hpe-save:hover{background:#2484ba}" +
-    "#hpe-bar .hpe-sep{width:1px;background:#d6dbe0;margin:2px 3px}";
+    "#hpe-bar .hpe-sep{width:1px;background:#d6dbe0;margin:2px 3px}" +
+    "#hpe-bar .hpe-hint{display:none;align-self:center;padding:0 8px;color:#5a626c;max-width:260px}";
   (document.head || root).appendChild(style);
 
   function stampOf(node, attr) {
@@ -86,7 +87,7 @@
       bar = document.createElement("div");
       bar.id = "hpe-bar";
       bar.setAttribute("data-hpe", "");
-      bar.appendChild(button("굵게", "굵게 (Ctrl+B)", "", function () { document.execCommand("bold"); }));
+      bar.appendChild(button("굵게", "굵게 (Ctrl+B)", "", bold));
       bar.appendChild(button("기울임", "기울임 (Ctrl+I)", "", function () { document.execCommand("italic"); }));
       bar.appendChild(button("밑줄", "밑줄 (Ctrl+U)", "", function () { document.execCommand("underline"); }));
       var sep = document.createElement("span");
@@ -94,9 +95,37 @@
       bar.appendChild(sep);
       bar.appendChild(button("취소", "고친 것을 버림 (Esc)", "", function () { finish(false); }));
       bar.appendChild(button("저장", "저장 (Enter)", "hpe-save", function () { finish(true); }));
+      hintBox = document.createElement("span");
+      hintBox.className = "hpe-hint";
+      bar.appendChild(hintBox);
       root.appendChild(bar);
     }
+    hint("");
     placeBar();
+  }
+  var hintBox = null;
+  var hintTimer = null;
+  function hint(text) {
+    if (!hintBox) return;
+    hintBox.textContent = text;
+    hintBox.style.display = text ? "inline-block" : "none";
+    clearTimeout(hintTimer);
+    if (text) hintTimer = setTimeout(function () { hint(""); }, 4000);
+    placeBar();
+  }
+  function bold() {
+    // text that is bold by its own style (a heading) would be un-bolded by the browser's bold command, which this
+    // editor does not keep: say so instead of silently doing nothing
+    var sel = getSelection();
+    var node = sel.anchorNode;
+    var host = node && (node.nodeType === 1 ? node : node.parentNode);
+    var tag = host && host.closest ? host.closest("b,strong") : null;
+    var ownTag = tag && editing && editing.el.contains(tag);
+    if (document.queryCommandState("bold") && !ownTag) {
+      hint("이미 굵게 보이는 글입니다(제목 같은 서식) — 더 굵게 할 수 없습니다.");
+      return;
+    }
+    document.execCommand("bold");
   }
   function placeBar() {
     if (!bar || !editing) return;
@@ -139,6 +168,7 @@
     el.focus();
     caretAt(x, y);
     showBar();
+    say("editing", { on: true }); // the page waits with a redraw until this text is saved or cancelled
   }
   function finish(save) {
     if (!editing) return;
@@ -150,10 +180,11 @@
     if (bar) bar.style.top = "-1000px";
     var now = e.el.innerHTML;
     if (save && now !== FR[e.n]) {
-      say("patch", { n: e.n, old: FR[e.n], new: now });
+      say("patch", { n: e.n, old: FR[e.n], new: now }); // (a patch also ends the typing)
       e.el.style.opacity = "0.55"; // saving: the next version will be drawn in its place
     } else {
       e.el.innerHTML = e.shown;
+      say("editing", { on: false });
     }
   }
 
@@ -266,17 +297,39 @@
     },
     true
   );
+  // Put the person back where they were. A deck may lay itself out again after load (fonts arriving, a zoom re-fit)
+  // and may scroll smoothly, which cancels a scroll started too early: so the place is set without animation, and
+  // set again a few times while the page settles, until the person moves on their own.
+  var moved = false;
+  ["wheel", "touchstart", "pointerdown", "keydown"].forEach(function (type) {
+    addEventListener(type, function () { moved = true; }, { capture: true, passive: true });
+  });
+  function place(el, left, top) {
+    if (Math.abs(el.scrollLeft - left) < 2 && Math.abs(el.scrollTop - top) < 2) return;
+    try {
+      el.scrollTo({ left: left, top: top, behavior: "instant" });
+    } catch (e) {
+      el.scrollLeft = left;
+      el.scrollTop = top;
+    }
+  }
   function restore() {
+    if (moved) return;
     var s = S.scroll || {};
     (s.boxes || []).forEach(function (b) {
       var el = b.id ? document.getElementById(b.id) : document.querySelector('[data-hpe-e="' + b.k + '"]');
       if (el && el.tagName.toLowerCase() === b.tag) {
-        el.scrollLeft = b.l;
-        el.scrollTop = b.t;
+        place(el, b.l || 0, b.t || 0);
         boxes[b.k] = b;
       }
     });
-    if (s.x || s.y) scrollTo(s.x || 0, s.y || 0);
+    if (s.x || s.y) {
+      try {
+        window.scrollTo({ left: s.x || 0, top: s.y || 0, behavior: "instant" });
+      } catch (e) {
+        window.scrollTo(s.x || 0, s.y || 0);
+      }
+    }
   }
 
   // ── what the browser saw ───────────────────────────────────────────
@@ -303,14 +356,16 @@
       }
     } else if (m.kind === "select") {
       var el = m.k == null ? null : document.querySelector('[data-hpe-e="' + m.k + '"]');
-      select(el, true);
+      select(el, !el); // tell the page what is picked now (its number and fingerprint in this version)
       if (el && m.reveal) el.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   });
 
   function ready() {
     restore();
-    setTimeout(restore, 250); // decks that lay out (or scroll) after load
+    requestAnimationFrame(restore);
+    [150, 400, 800, 1300, 2000].forEach(function (ms) { setTimeout(restore, ms); });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { requestAnimationFrame(restore); });
     say("ready", {});
     setTimeout(report, 900);
   }
