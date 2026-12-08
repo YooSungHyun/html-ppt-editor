@@ -189,7 +189,8 @@ def create_app(
                 return text, []
             frag = htmldoc.fragments(text)[n]
             after = out[frag.inner : frag.inner_end + len(out) - len(text)]
-            return out, [f"<{frag.tag}> '{htmldoc.plain(old, 50)}' → '{htmldoc.plain(after, 50)}'"]
+            was, now = htmldoc.plain(old, 50), htmldoc.plain(after, 50)
+            return out, [f"<{frag.tag}> '{was}' → '{now}'" + (" (꾸밈만 바뀜)" if was == now else "")]
 
         done, error = human_change(doc_id, change)
         if error:

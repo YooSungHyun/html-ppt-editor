@@ -259,7 +259,8 @@
       var t = ev.target;
       if (t && t.nodeType === 1 && t.hasAttribute("data-hpe-e")) {
         var k = +t.getAttribute("data-hpe-e");
-        boxes[k] = { k: k, key: (EL[k] || {}).key, l: t.scrollLeft, t: t.scrollTop };
+        // kept by id, or by marker number and tag: a box's own fingerprint changes whenever something inside it is edited
+        boxes[k] = { k: k, tag: t.tagName.toLowerCase(), id: t.id || null, l: t.scrollLeft, t: t.scrollTop };
       }
       tellWhere();
     },
@@ -268,8 +269,8 @@
   function restore() {
     var s = S.scroll || {};
     (s.boxes || []).forEach(function (b) {
-      var el = document.querySelector('[data-hpe-e="' + b.k + '"]');
-      if (el && EL[b.k] && EL[b.k].key === b.key) {
+      var el = b.id ? document.getElementById(b.id) : document.querySelector('[data-hpe-e="' + b.k + '"]');
+      if (el && el.tagName.toLowerCase() === b.tag) {
         el.scrollLeft = b.l;
         el.scrollTop = b.t;
         boxes[b.k] = b;

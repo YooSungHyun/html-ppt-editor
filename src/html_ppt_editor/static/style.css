@@ -16,6 +16,7 @@
   --radius: 6px;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; }
 body { background: var(--table); color: var(--ink); font: 15px/1.55 var(--font); font-variant-numeric: tabular-nums; }
 a { color: var(--blue-deep); }

@@ -398,6 +398,10 @@ def patch_fragment(src: str, n: int, old: str, new: str) -> str:
 ELEMENT_OPS = {"up": "위로 옮김", "down": "아래로 옮김", "dup": "하나 더 만듦", "del": "지움"}
 _DATA_URI = re.compile(r"data:[\w/+.-]+;base64,[A-Za-z0-9+/=\s]{40,}")
 _TAG = re.compile(r"<[^>]*>")
+_INLINE_TAG = re.compile(
+    r"</?(?:a|abbr|b|bdi|bdo|cite|code|data|del|dfn|em|font|i|ins|kbd|mark|q|s|samp|small|span|strike|strong|sub|sup|time|u|var)\b[^>]*>",
+    re.I,
+)
 SNIPPET_MAX = 1500
 
 
@@ -406,6 +410,7 @@ def plain(fragment: str, limit: int = 60) -> str:
     text = re.sub(r"<br\s*/?>", " ⏎ ", fragment, flags=re.I)
     text = re.sub(r"<(script|style)\b[\s\S]*?</\1>", " ", text, flags=re.I)
     text = re.sub(r"<img\b[^>]*>", " [그림] ", text, flags=re.I)
+    text = _INLINE_TAG.sub("", text)  # formatting tags do not split words
     text = " ".join(html.unescape(_TAG.sub(" ", text)).split())
     return text if len(text) <= limit else text[: limit - 1] + "…"
 

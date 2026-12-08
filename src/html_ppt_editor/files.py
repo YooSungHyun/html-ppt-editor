@@ -139,9 +139,21 @@ def _relative(ref: str) -> str | None:
     return unquote(urlsplit(ref).path) or None
 
 
+_SCRIPT_BODY = re.compile(r"(<script\b[^>]*>)[\s\S]*?(</script\s*>)", re.I)
+_COMMENT = re.compile(r"<!--[\s\S]*?-->")
+_STYLE_BLOCK = re.compile(r"<style\b[^>]*>([\s\S]*?)</style\s*>", re.I)
+_STYLE_ATTR = re.compile(r"""\sstyle\s*=\s*(["'])(.*?)\1""", re.I | re.S)
+_CSS_COMMENT = re.compile(r"/\*[\s\S]*?\*/")
+
+
 def asset_refs(text: str) -> set[str]:
-    """Relative addresses the document loads (pictures, scripts, styles, fonts, media) — not links to other pages."""
+    """Relative addresses the document loads (pictures, scripts, styles, fonts, media) — not links to other pages,
+    and not what is only written inside a script or a comment."""
     found: set[str] = set()
+    text = _COMMENT.sub(" ", _SCRIPT_BODY.sub(r"\1\2", text))
+    styles = [m.group(1) for m in _STYLE_BLOCK.finditer(text)]
+    text = _STYLE_BLOCK.sub(" ", text)
+    styles += [m.group(2) for m in _STYLE_ATTR.finditer(text)]
     for m in _ASSET_ATTR.finditer(text):
         tag, attr = m.group(1).lower(), m.group(2).lower()
         if tag == "link":
@@ -158,10 +170,11 @@ def asset_refs(text: str) -> set[str]:
             ref = _relative(part.strip().split(" ")[0])
             if ref:
                 found.add(ref)
-    for m in _CSS_URL.finditer(text):
-        ref = _relative(m.group(2))
-        if ref:
-            found.add(ref)
+    for css in styles:
+        for m in _CSS_URL.finditer(_CSS_COMMENT.sub(" ", css)):
+            ref = _relative(m.group(2))
+            if ref:
+                found.add(ref)
     return found
 
 

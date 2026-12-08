@@ -397,3 +397,10 @@ def test_only_javascript_is_syntax_checked_and_modules_as_modules():
         htmldoc.apply_edits(page, {"old": "export const b = a;", "new": "export const b = (a;"}, node=NODE)
     out, _ = htmldoc.apply_edits(page, {"old": "{{ name }}", "new": "{{ title }}"}, node=NODE)
     assert "{{ title }}" in out
+
+
+def test_plain_keeps_words_whole_across_formatting_tags():
+    assert (
+        htmldoc.plain("<p>매주 <b>금요일</b> <i>저녁 9시</i>까지</p><p>둘째</p>")
+        == "매주 금요일 저녁 9시까지 둘째"
+    )

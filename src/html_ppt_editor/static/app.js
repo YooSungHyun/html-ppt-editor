@@ -97,7 +97,7 @@
         line("step", (TOOL[e.name] || function () { return e.name; })(e.input));
         break;
       case "version":
-        if (e.by === "ai") line("version", "판 " + e.v + " — " + (e.what || "고침"));
+        if (e.by === "ai") line("version", "판 " + e.v); // what changed is on the step line above
         else if (e.by === "user") line("version", "판 " + e.v + " (손으로 고침)");
         else line("version", "판 " + e.v + "을(를) 보여 줌");
         showVersion(e.v, e.can);

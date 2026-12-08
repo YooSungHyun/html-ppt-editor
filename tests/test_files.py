@@ -124,3 +124,12 @@ def test_image_address_data_uri_for_html_and_a_file_for_zip(tmp_path):
 def test_content_disposition_keeps_a_korean_name():
     header = files.content_disposition("카드 뉴스.html")
     assert "filename*=UTF-8''%EC%B9%B4%EB%93%9C%20%EB%89%B4%EC%8A%A4.html" in header
+
+
+def test_what_is_only_written_in_a_script_or_a_comment_is_no_asset():
+    page = (
+        '<style>/* url(old.png) */ .a{background:url("bg.png")}</style>'
+        '<script src="app.js"></script><script>/* <img src="컬러" data-dark="흰색"> */ var u = "url(x.png)";</script>'
+        '<!-- <img src="commented.png"> --><p style="background-image:url(inline.png)">x</p>'
+    )
+    assert sorted(files.asset_refs(page)) == ["app.js", "bg.png", "inline.png"]
