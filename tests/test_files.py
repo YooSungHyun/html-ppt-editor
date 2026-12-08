@@ -110,15 +110,13 @@ def test_missing_assets_of_a_single_html_and_outside_the_zip():
     ]
 
 
-def test_image_address_data_uri_for_html_and_a_file_for_zip(tmp_path):
-    html_meta = {"kind": "html", "main": "a.html"}
-    assert files.image_address(html_meta, PNG, tmp_path).startswith("data:image/png;base64,iVBOR")
-    zip_meta = {"kind": "zip", "main": "deck/index.html"}
-    rel = files.image_address(zip_meta, PNG, tmp_path)
-    assert rel.startswith("img/up-") and rel.endswith(".png")
-    assert (tmp_path / "deck" / rel).read_bytes() == PNG
+def test_image_address_data_uri_for_html_and_a_file_path_for_zip():
+    address, path = files.image_address({"kind": "html", "main": "a.html"}, PNG)
+    assert address.startswith("data:image/png;base64,iVBOR") and path is None
+    address, path = files.image_address({"kind": "zip", "main": "deck/index.html"}, PNG)
+    assert address.startswith("img/up-") and address.endswith(".png") and path == "deck/" + address
     with pytest.raises(UploadError, match="PNG"):
-        files.image_address(zip_meta, b"<svg></svg>", tmp_path)
+        files.image_address({"kind": "zip", "main": "deck/index.html"}, b"<svg></svg>")
 
 
 def test_content_disposition_keeps_a_korean_name():

@@ -16,6 +16,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--budget", type=float, default=3.0, help="요청 하나의 Claude 비용 상한(달러, 기본 3)"
     )
+    parser.add_argument(
+        "--allow-host", action="append", default=[], metavar="NAME",
+        help="이 서버를 열 때 쓸 주소 이름을 더한다(기본: localhost·127.0.0.1·::1 과 --host 의 주소). 여러 번 줄 수 있다",
+    )  # fmt: skip
     args = parser.parse_args(argv)
 
     try:
@@ -31,12 +35,16 @@ def main(argv: list[str] | None = None) -> int:
 
     import uvicorn
 
-    from html_ppt_editor.web import create_app
+    from html_ppt_editor.web import LOOPBACK, create_app
 
-    app = create_app(Path(args.data), budget_usd=args.budget)
-    print(
-        f"HTML 대화형 편집기: http://{args.host if loopback else args.host}:{args.port}/  (데이터: {Path(args.data).resolve()})"
-    )
+    if args.host in ("0.0.0.0", "::") and not args.allow_host:
+        allowed = (
+            None  # bound to every address and no names given: any name is accepted (see the warning above)
+        )
+    else:
+        allowed = frozenset(LOOPBACK | {args.host.strip("[]").lower()} | {h.lower() for h in args.allow_host})
+    app = create_app(Path(args.data), budget_usd=args.budget, allowed_hosts=allowed)
+    print(f"HTML 대화형 편집기: http://{args.host}:{args.port}/  (데이터: {Path(args.data).resolve()})")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0
 

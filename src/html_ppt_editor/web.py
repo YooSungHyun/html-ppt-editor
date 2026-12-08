@@ -10,7 +10,7 @@ import json
 import mimetypes
 import posixpath
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
@@ -23,8 +23,16 @@ from html_ppt_editor.store import Busy, NotFound, Store, StoreError
 
 HERE = Path(__file__).parent
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 HEARTBEAT = 15.0
 REPORT_MAX = 20
+
+
+def _host_name(request: Request) -> str:
+    host = request.headers.get("host", "")
+    if host.startswith("["):  # [::1]:8000
+        return host[1:].split("]", 1)[0].lower()
+    return host.rsplit(":", 1)[0].lower() if host.count(":") == 1 else host.lower()
 
 
 def _same_origin(request: Request) -> bool:
@@ -42,7 +50,10 @@ def create_app(
     node: str | None = None,
     budget_usd: float = 3.0,
     check_wait: float | None = None,
+    allowed_hosts: frozenset[str] | None = LOOPBACK,
 ) -> FastAPI:
+    """allowed_hosts: the names this server may be reached by (the Host header); None accepts any. Refusing other
+    names keeps a web page that points its own domain at 127.0.0.1 (DNS rebinding) from using the editor."""
     store = Store(data)
     store.recover()
     bus = Bus()
@@ -55,6 +66,13 @@ def create_app(
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
+        if allowed_hosts is not None and _host_name(request) not in allowed_hosts:
+            return JSONResponse(
+                {
+                    "error": f"이 서버는 {', '.join(sorted(allowed_hosts))} 로만 열 수 있습니다(--allow-host 로 이름을 더할 수 있습니다)."
+                },
+                status_code=400,
+            )
         if request.method not in SAFE_METHODS and not _same_origin(request):
             return JSONResponse({"error": "이 편집기 화면에서 온 요청만 받습니다."}, status_code=403)
         response = await call_next(request)
@@ -82,7 +100,7 @@ def create_app(
             "cost_usd": meta.get("cost_usd") or 0.0, "v": store.version(meta), "can": store.can(meta),
             "steps": len(meta["hist"]) - 1, "chars": len(text),
             "missing": files.missing_assets(text, meta["main"], file_set),
-            "frame": f"/docs/{doc_id}/view/{meta['main']}",
+            "frame": f"/docs/{doc_id}/view/{quote(meta['main'])}",
         }  # fmt: skip
 
     def publish_version(doc_id: str, meta: dict, by: str) -> None:
@@ -222,12 +240,16 @@ def create_app(
         data = await file.read(files.IMAGE_MAX + 1)
         meta = store.get(doc_id)
         try:
-            address = files.image_address(meta, data, store.files_dir(doc_id))
+            address, file_path = files.image_address(meta, data)
         except files.UploadError as e:
             return fail(str(e))
 
         def change(text: str):
             out, did = htmldoc.set_image_src(text, k, key, address)
+            if file_path:  # the file goes in under the lock, together with the version that uses it
+                target = store.files_dir(doc_id) / file_path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
             return out, [did]
 
         done, error = human_change(doc_id, change)

@@ -208,9 +208,11 @@ def image_kind(data: bytes) -> tuple[str, str] | None:
     return None
 
 
-def image_address(meta: dict, data: bytes, files_dir: Path) -> str:
-    """Where a new picture goes and the address the document uses for it: in a .zip, a file next to the document
-    (img/up-<hash>.<ext>, relative); in a single .html, a data: URI (a single file has nowhere else to keep it)."""
+def image_address(meta: dict, data: bytes) -> tuple[str, str | None]:
+    """The address the document will use for a new picture, and where its file goes (None for a single .html).
+    In a .zip the picture is a file next to the document (img/up-<hash>.<ext>, relative); in a single .html it is a
+    data: URI (a single file has nowhere else to keep it). Nothing is written here: the caller writes the file only
+    once the document has taken the new address."""
     if not data:
         raise UploadError("빈 그림입니다.")
     if len(data) > IMAGE_MAX:
@@ -220,12 +222,12 @@ def image_address(meta: dict, data: bytes, files_dir: Path) -> str:
         raise UploadError("PNG·JPEG·GIF·WebP 그림만 넣을 수 있습니다.")
     ext, mime = kind
     if meta["kind"] != "zip":
-        return f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
+        return f"data:{mime};base64," + base64.b64encode(data).decode("ascii"), None
     rel = f"img/up-{hashlib.sha256(data).hexdigest()[:16]}.{ext}"
-    target = files_dir / posixpath.join(posixpath.dirname(meta["main"]), rel)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
-    return rel
+    return rel, posixpath.join(posixpath.dirname(meta["main"]), rel)
+
+
+_UPLOADED = re.compile(r"(?:^|/)img/up-[0-9a-f]{16}\.(?:png|jpg|gif|webp)$")
 
 
 # ── download ─────────────────────────────────────────────────────────
@@ -237,10 +239,14 @@ def download(meta: dict, text: str, files_dir: Path) -> tuple[str, str, bytes]:
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(meta["main"], page)
+        base = posixpath.dirname(meta["main"])
         for path in sorted(p for p in files_dir.rglob("*") if p.is_file()):
             rel = path.relative_to(files_dir).as_posix()
-            if rel != meta["main"]:
-                archive.write(path, rel)
+            if rel == meta["main"]:
+                continue
+            if _UPLOADED.search(rel) and posixpath.relpath(rel, base or ".") not in text:
+                continue  # a picture put in by hand that this version does not use (undone, or replaced again)
+            archive.write(path, rel)
     return meta["name"], "application/zip", out.getvalue()
 
 

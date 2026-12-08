@@ -13,7 +13,8 @@ from html_ppt_editor.web import create_app
 FIX = Path(__file__).parent / "fixtures"
 CARD = (FIX / "cardnews.html").read_bytes()
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
-ORIGIN = {"Origin": "http://testserver"}
+BASE = "http://127.0.0.1:8000"
+ORIGIN = {"Origin": BASE}
 
 
 class OneReply:
@@ -42,7 +43,7 @@ class OneReply:
 @pytest.fixture
 def client(tmp_path):
     app = create_app(tmp_path, client_factory=OneReply, node=None)
-    with TestClient(app) as c:
+    with TestClient(app, base_url=BASE) as c:
         yield c
 
 
@@ -319,3 +320,66 @@ def test_delete(client):
     doc = _upload(client)
     assert client.post(f"/docs/{doc}/delete", headers=ORIGIN).json() == {"deleted": doc}
     assert client.get(f"/docs/{doc}/state").status_code == 404
+
+
+def test_other_host_names_are_refused_even_for_reading(tmp_path):
+    app = create_app(tmp_path, client_factory=OneReply, node=None)
+    with TestClient(
+        app, base_url="http://evil.example:8000"
+    ) as c:  # a page that pointed its name at 127.0.0.1
+        assert c.get("/").status_code == 400
+        assert (
+            c.post(
+                "/docs",
+                files={"file": ("a.html", CARD, "text/html")},
+                headers={"Origin": "http://evil.example:8000"},
+            ).status_code
+            == 400
+        )
+    for base in ("http://localhost:9000", "http://[::1]:8000", "http://127.0.0.1"):
+        with TestClient(app, base_url=base) as c:
+            assert c.get("/").status_code == 200, base
+    named = create_app(tmp_path, client_factory=OneReply, node=None, allowed_hosts=frozenset({"editor.lan"}))
+    with TestClient(named, base_url="http://editor.lan:8000") as c:
+        assert c.get("/").status_code == 200
+
+
+def test_a_file_name_with_hash_space_and_korean_gets_a_working_preview(client):
+    doc = _upload(client, "1월 #2 카드.html")
+    frame = client.get(f"/docs/{doc}/state").json()["frame"]
+    assert "#" not in frame and frame.endswith("1%EC%9B%94%20%232%20%EC%B9%B4%EB%93%9C.html")
+    r = client.get(frame)
+    assert r.status_code == 200 and 'data-hpe-t="0"' in r.text
+
+
+def test_a_refused_or_undone_zip_picture_is_not_in_the_download(client):
+    page = b'<html><body><img src="img/a.png" alt="a"></body></html>'
+    doc = _upload(client, "deck.zip", _zip({"index.html": page, "img/a.png": PNG}), "application/zip")
+    key = htmldoc.elements(page.decode())[0].key
+    stale = client.post(
+        f"/docs/{doc}/image",
+        data={"k": "0", "key": "f" * 12},
+        files={"file": ("p.png", PNG + b"x", "image/png")},
+        headers=ORIGIN,
+    )
+    assert stale.status_code == 409
+    store = client.app.state.store
+    assert not list(store.files_dir(doc).rglob("up-*"))  # nothing written for a refused swap
+    assert (
+        client.post(
+            f"/docs/{doc}/image",
+            data={"k": "0", "key": key},
+            files={"file": ("p.png", PNG + b"2", "image/png")},
+            headers=ORIGIN,
+        ).status_code
+        == 200
+    )
+
+    def names():
+        return sorted(zipfile.ZipFile(io.BytesIO(client.get(f"/docs/{doc}/download").content)).namelist())  # noqa: E731
+
+    assert any(n.startswith("img/up-") for n in names())
+    client.post(f"/docs/{doc}/undo", headers=ORIGIN)
+    assert names() == ["img/a.png", "index.html"]  # undone: the new picture is not downloaded
+    client.post(f"/docs/{doc}/redo", headers=ORIGIN)
+    assert any(n.startswith("img/up-") for n in names())  # and back with redo
