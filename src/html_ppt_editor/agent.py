@@ -18,9 +18,11 @@ through the SDK session id kept in the document's meta.
 import asyncio
 import json
 import os
+import re
 import shutil
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from html_ppt_editor import htmldoc
 from html_ppt_editor.store import ACTIVE, Busy, Store, StoreError
@@ -125,6 +127,30 @@ def problem(kind: str | None, text: str = "") -> str:
     return f"Claude 가 오류를 냈습니다({kind or '알 수 없음'}): {(text or '')[:300]}"
 
 
+_SESSION_NAME = re.compile(r"[A-Za-z0-9_-]{1,80}")
+
+
+def claude_projects_dir() -> Path:
+    """Where the claude CLI keeps conversation records: <config dir>/projects/<working folder, encoded>/<session>.jsonl."""
+    base = os.environ.get("CLAUDE_CONFIG_DIR")
+    return (Path(base) if base else Path.home() / ".claude") / "projects"
+
+
+def forget_sessions(sessions: list[str], projects: Path | None = None) -> list[Path]:
+    """Remove the CLI's record files of exactly these sessions (and a folder of the same name, if the CLI made one)."""
+    projects = projects or claude_projects_dir()
+    removed: list[Path] = []
+    for sid in dict.fromkeys(s for s in sessions if s and _SESSION_NAME.fullmatch(s)):
+        for path in projects.glob(f"*/{sid}.jsonl"):
+            path.unlink(missing_ok=True)
+            removed.append(path)
+        for path in projects.glob(f"*/{sid}"):
+            if path.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+                removed.append(path)
+    return removed
+
+
 class Bus:
     """Live updates for the screens that watch a document (server-sent events). Persisted events and passing
     'delta' pieces of Claude's reply both go through here; a screen that reconnects reads the record first."""
@@ -173,6 +199,21 @@ class Agent:
         self.tasks: dict[str, asyncio.Task] = {}
         self.clients: dict[str, object] = {}
         self.stopping: set[str] = set()
+
+    # ── Claude's own records of the conversations ──
+    def _remember(self, doc_id: str, session: str) -> None:
+        """The SDK session this document continues, and every session it ever used (deleted with the document)."""
+        meta = self.store.get(doc_id)
+        sessions = list(meta.get("sessions") or [])
+        if session not in sessions:
+            sessions.append(session)
+        self.store.patch(doc_id, sdk_session=session, sessions=sessions)
+
+    def delete(self, doc_id: str) -> list[Path]:
+        """Delete the document, and the claude CLI's records of its conversations (only those files)."""
+        meta = self.store.get(doc_id)
+        self.store.delete(doc_id)  # refused while a turn runs
+        return forget_sessions([*(meta.get("sessions") or []), meta.get("sdk_session") or ""])
 
     # ── record + publish ──
     def log(self, doc_id: str, event: dict) -> dict:
@@ -499,7 +540,7 @@ class Agent:
                     elif isinstance(message, SystemMessage) and message.subtype == "init":
                         sid = (message.data or {}).get("session_id")
                         if sid:
-                            self.store.patch(doc_id, sdk_session=sid)
+                            self._remember(doc_id, sid)
                     elif isinstance(message, AssistantMessage):
                         if message.error:
                             raw = " ".join(b.text for b in message.content if isinstance(b, TextBlock))
@@ -527,6 +568,8 @@ class Agent:
                                     },
                                 )
                     elif isinstance(message, ResultMessage):
+                        if message.session_id:
+                            self._remember(doc_id, message.session_id)
                         meta = self.store.get(doc_id)
                         total = float(message.total_cost_usd or 0.0)
                         same = message.session_id == session_before and session_before is not None

@@ -284,7 +284,7 @@ def create_app(
     @app.post("/docs/{doc_id}/delete")
     def delete(doc_id: str):
         try:
-            store.delete(doc_id)
+            agent.delete(doc_id)  # the document, and Claude's records of its conversations
         except Busy as e:
             return fail(str(e), 409)
         return {"deleted": doc_id}

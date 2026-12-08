@@ -494,6 +494,13 @@ def main() -> int:
 
             page.goto(base + "/")
             page.screenshot(path=str(out / "F1-list.png"))
+            # clean up: delete every document made here (with the claude CLI's records of their conversations)
+            page.evaluate(
+                """async () => { for (const a of document.querySelectorAll('[data-delete]'))
+                    await fetch(`/docs/${a.getAttribute('data-delete')}/delete`, {method: 'POST'}); }"""
+            )
+            page.goto(base + "/")
+            check("cleanup: every document deleted", page.locator("[data-delete]").count() == 0)
             browser.close()
     finally:
         server.terminate()

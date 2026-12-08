@@ -7,6 +7,7 @@
      which only the continued conversation (SDK session) knows
   5. the conversation record is gone (as after moving the data folder) -> the request still works, in a new
      conversation, and the record says so
+  6. deleting the document removes the claude CLI's records of its conversations
 
 Needs the machine's `claude` login (or ANTHROPIC_API_KEY). Costs a few cents. Exit code 0 when every check holds.
 usage: uv run python scripts/smoke_claude.py [--model claude-sonnet-5-5] [--out results.json]
@@ -152,6 +153,16 @@ def main() -> int:
         )
         checks.append(("5: and the answer still says 5", "5" in fifth["reply"]))
         checks.append(("no turn failed", all(not r.get("errors") for r in results)))
+        # 6. deleting the document also deletes the claude CLI's records of its conversations
+        from html_ppt_editor.agent import claude_projects_dir
+
+        sessions = store.get(doc).get("sessions") or []
+        before = [p for sid in sessions for p in claude_projects_dir().glob(f"*/{sid}.jsonl")]
+        Agent(store, Bus()).delete(doc)
+        after = [p for sid in sessions for p in claude_projects_dir().glob(f"*/{sid}.jsonl")]
+        checks.append(
+            ("6: deleting the document removes Claude's records of it", len(before) >= 2 and not after)
+        )
 
     report = {"model": args.model, "turns": results, "checks": [{"check": c, "ok": ok} for c, ok in checks]}
     text = json.dumps(report, ensure_ascii=False, indent=1)

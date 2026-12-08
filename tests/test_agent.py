@@ -377,3 +377,32 @@ def test_every_document_shares_one_working_folder(tmp_path):
     scripts.append([("result", 0.0)])
     _run_turn(agent, doc, "hi")
     assert log["options"].cwd == str(tmp_path / "claude-work")
+
+
+def test_deleting_a_document_removes_only_its_claude_records(tmp_path, monkeypatch):
+    config = tmp_path / "claude-config"
+    projects = config / "projects" / "-data-claude-work"
+    projects.mkdir(parents=True)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    store, doc, agent, scripts, _ = _setup(tmp_path / "data")
+    scripts.append([("init", "sess-a"), ("result", 0.0, "sess-a")])
+    _run_turn(agent, doc, "hi")
+    store.patch(doc, sdk_session="sess-b")  # a later conversation (as after a lost session)
+    scripts.append([("init", "sess-b"), ("result", 0.0, "sess-b")])
+    _run_turn(agent, doc, "hi again")
+    assert store.get(doc)["sessions"] == ["sess-a", "sess-b"]
+    for name in ("sess-a.jsonl", "sess-b.jsonl", "someone-else.jsonl"):
+        (projects / name).write_text("{}")
+    (projects / "sess-a").mkdir()
+    removed = agent.delete(doc)
+    assert sorted(p.name for p in removed) == ["sess-a", "sess-a.jsonl", "sess-b.jsonl"]
+    assert [p.name for p in projects.iterdir()] == ["someone-else.jsonl"]
+
+
+def test_session_names_that_could_reach_other_files_are_ignored(tmp_path):
+    from html_ppt_editor.agent import forget_sessions
+
+    (tmp_path / "p" / "x").mkdir(parents=True)
+    (tmp_path / "p" / "x" / "keep.jsonl").write_text("{}")
+    assert forget_sessions(["../x/keep", "*", "x/keep", ""], projects=tmp_path / "p") == []
+    assert (tmp_path / "p" / "x" / "keep.jsonl").exists()
