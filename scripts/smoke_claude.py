@@ -139,10 +139,17 @@ def main() -> int:
         )
         # 5. the conversation record is gone (a moved data folder): the request still works, in a new conversation
         store.patch(doc, sdk_session="00000000-0000-4000-8000-000000000000")
-        fifth = asyncio.run(turn(Agent(store, Bus()), store, doc, "카드는 모두 몇 장이야? 고치지 말고 답만 해줘.", args.model))
+        fifth = asyncio.run(
+            turn(Agent(store, Bus()), store, doc, "카드는 모두 몇 장이야? 고치지 말고 답만 해줘.", args.model)
+        )
         results.append(fifth)
         notes = [e for e in store.events(doc) if e["type"] == "note"]
-        checks.append(("5: a lost conversation is started again and said", fifth["status"] == "idle" and len(notes) == 1))
+        checks.append(
+            (
+                "5: a lost conversation is started again and said",
+                fifth["status"] == "idle" and len(notes) == 1,
+            )
+        )
         checks.append(("5: and the answer still says 5", "5" in fifth["reply"]))
         checks.append(("no turn failed", all(not r.get("errors") for r in results)))
 
