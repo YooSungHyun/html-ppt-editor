@@ -1,0 +1,337 @@
+"""The turn runner with a stand-in for the Claude SDK client (the external service). The stand-in plays a script:
+it calls the real document tools the way Claude would, and yields the SDK's own message types."""
+
+import asyncio
+import re
+from pathlib import Path
+
+import pytest
+from claude_agent_sdk import (
+    AssistantMessage,
+    CLINotFoundError,
+    ResultMessage,
+    StreamEvent,
+    SystemMessage,
+    TextBlock,
+    ToolUseBlock,
+)
+
+from html_ppt_editor import htmldoc
+from html_ppt_editor.agent import NO_SCREEN, TOOL_NAMES, Agent, AgentError, Bus
+from html_ppt_editor.store import Busy, Store
+
+FIX = Path(__file__).parent / "fixtures"
+CARD = (FIX / "cardnews.html").read_text(encoding="utf-8")
+BASE64_RUN = re.compile(r"[A-Za-z0-9+/=]{200,}")
+
+
+class FakeClient:
+    def __init__(self, script, tools, options, log):
+        self.script, self.options, self.log = script, options, log
+        self.handlers = {t.name: t.handler for t in tools}
+        self.interrupted = asyncio.Event()
+        log["options"] = options
+        log.setdefault("results", [])
+        log.setdefault("prompts", [])
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def query(self, prompt):
+        self.log["prompts"].append(prompt)
+
+    async def interrupt(self):
+        self.interrupted.set()
+
+    async def receive_response(self):
+        for step in self.script:
+            kind = step[0]
+            if kind == "init":
+                yield SystemMessage("init", {"session_id": step[1]})
+            elif kind == "delta":
+                yield StreamEvent(
+                    "u",
+                    "s",
+                    {"type": "content_block_delta", "delta": {"type": "text_delta", "text": step[1]}},
+                )
+            elif kind == "tool":
+                yield AssistantMessage(
+                    [ToolUseBlock("t1", "mcp__doc__" + step[1], step[2])], "claude-sonnet-5-5"
+                )
+                self.log["results"].append(await self.handlers[step[1]](step[2]))
+            elif kind == "text":
+                yield AssistantMessage([TextBlock(step[1])], "claude-sonnet-5-5")
+            elif kind == "error":
+                yield AssistantMessage([TextBlock(step[2])], "claude-sonnet-5-5", error=step[1])
+            elif kind == "wait":
+                await self.interrupted.wait()
+                yield ResultMessage("error_during_execution", 1, 1, True, 1, "sess-1", total_cost_usd=0.01)
+                return
+            elif kind == "result":
+                cost, sid = step[1], step[2] if len(step) > 2 else "sess-1"
+                yield ResultMessage("success", 10, 10, False, 2, sid, total_cost_usd=cost)
+            elif kind == "raise":
+                raise step[1]
+
+
+def _setup(tmp_path, text=CARD, **kw):
+    store = Store(tmp_path)
+    doc = store.create(
+        name="c.html",
+        kind="html",
+        main="c.html",
+        encoding="utf-8",
+        bom=False,
+        text=text,
+        original=text.encode(),
+    )["id"]
+    log: dict = {}
+    scripts: list = []
+
+    def factory(options, tools):
+        return FakeClient(scripts.pop(0), tools, options, log)
+
+    agent = Agent(store, Bus(), client_factory=factory, **kw)
+    return store, doc, agent, scripts, log
+
+
+def _run_turn(agent, doc, text, **kw):
+    async def go():
+        await agent.send(doc, text, **kw)
+        await agent.tasks[doc]
+
+    asyncio.run(go())
+
+
+def test_a_turn_edits_the_document_records_everything_and_keeps_the_session(tmp_path):
+    store, doc, agent, scripts, log = _setup(tmp_path)
+    scripts.append(
+        [
+            ("init", "sess-1"),
+            ("tool", "html_read", {"unit": 3}),
+            (
+                "tool",
+                "html_edit",
+                {"edits": [{"old": "석 달 연속<br>늘었습니다", "new": "석 달 연속<br>올랐습니다"}]},
+            ),
+            ("delta", "3번째 장 제목을 "),
+            ("text", "3번째 장 제목을 바꿨습니다."),
+            ("result", 0.02),
+        ]
+    )
+    _run_turn(agent, doc, "3번째 장 제목의 '늘었습니다'를 '올랐습니다'로")
+    assert store.current(doc) == CARD.replace("석 달 연속<br>늘었습니다", "석 달 연속<br>올랐습니다")
+    meta = store.get(doc)
+    assert meta["status"] == "idle" and meta["turn"] == 1 and meta["sdk_session"] == "sess-1"
+    assert meta["cost_usd"] == pytest.approx(0.02) and store.version(meta) == 1
+    assert meta["hist"][1]["by"] == "ai" and meta["hist"][1]["turn"] == 1
+    kinds = [e["type"] for e in store.events(doc)]
+    assert kinds == ["user", "tool", "tool", "version", "text", "done"]
+    assert "(지금 판 1)" in log["results"][1]["content"][0]["text"]
+    options = log["options"]
+    assert options.tools == [] and options.allowed_tools == list(TOOL_NAMES) and options.setting_sources == []
+    assert (
+        options.resume is None
+        and options.model == "claude-sonnet-5-5"
+        and options.fallback_model == "claude-haiku-5-5"
+    )
+    # the next turn continues the same SDK conversation
+    scripts.append([("init", "sess-1"), ("text", "네."), ("result", 0.05)])
+    _run_turn(agent, doc, "고마워")
+    assert log["options"].resume == "sess-1"
+    assert store.get(doc)["cost_usd"] == pytest.approx(0.05)  # 0.02 + (0.05 cumulative - 0.02)
+
+
+def test_question_only_turn_makes_no_version(tmp_path):
+    store, doc, agent, scripts, _ = _setup(tmp_path)
+    scripts.append([("tool", "html_outline", {}), ("text", "카드는 5장입니다."), ("result", 0.01)])
+    _run_turn(agent, doc, "몇 장이야?")
+    meta = store.get(doc)
+    assert store.version(meta) == 0 and store.current(doc) == CARD and meta["status"] == "idle"
+
+
+def test_a_refused_edit_changes_nothing_and_a_retry_succeeds(tmp_path):
+    store, doc, agent, scripts, log = _setup(tmp_path)
+    scripts.append(
+        [
+            ("tool", "html_edit", {"edits": [{"old": "<li>", "new": "<li class='x'>"}]}),  # several places
+            (
+                "tool",
+                "html_edit",
+                {"edits": [{"old": "다음 호는 11월 1일에", "new": "다음 호는 11월 2일에"}]},
+            ),
+            ("result", 0.01),
+        ]
+    )
+    _run_turn(agent, doc, "다음 호 날짜를 11월 2일로")
+    assert log["results"][0].get("is_error") and "곳에 있습니다" in log["results"][0]["content"][0]["text"]
+    assert store.current(doc) == CARD.replace("다음 호는 11월 1일에", "다음 호는 11월 2일에")
+    assert store.version(store.get(doc)) == 1
+
+
+def test_the_request_carries_pick_hand_edits_undos_checks_and_outline_and_never_base64(tmp_path):
+    store, doc, agent, scripts, log = _setup(tmp_path)
+    # a hand edit and an undo/redo before the request, and a preview report for the current version
+    frags = htmldoc.fragments(CARD)
+    n = next(
+        i for i, f in enumerate(frags) if CARD[f.inner : f.inner_end] == "다음 호는 11월 1일에 나옵니다."
+    )
+
+    def hand(text):
+        return htmldoc.patch_fragment(text, n, "다음 호는 11월 1일에 나옵니다.", "다음 호는 곧 나옵니다."), [
+            "<p> '다음 호는 11월 1일에…' → '다음 호는 곧 나옵니다.'"
+        ]
+
+    meta, said, _ = store.commit(doc, hand, "user")
+    store.append_event(doc, {"type": "edit", "by": "사람", "what": said[0]})
+    store.move(doc, "undo")
+    store.move(doc, "redo")
+    store.patch(doc, check={"v": 1, "errors": ["TypeError: x is undefined"], "failed": ["img/night.jpg"]})
+    k = next(
+        i
+        for i, e in enumerate(htmldoc.elements(store.current(doc)))
+        if e.tag == "img" and "logo" in store.current(doc)[e.start : e.end]
+    )
+    key = htmldoc.elements(store.current(doc))[k].key
+    scripts.append(
+        [
+            ("tool", "html_outline", {}),
+            ("tool", "html_read", {"start": 1, "end": 80}),
+            ("tool", "html_read", {"unit": 1}),
+            ("tool", "html_search", {"text": "font"}),
+            ("result", 0.01),
+        ]
+    )
+    _run_turn(agent, doc, "이 그림 지워줘", picked={"k": k, "key": key})
+    prompt = log["prompts"][0]
+    assert prompt.startswith("이 그림 지워줘\n\n[화면의 상태]")
+    assert "고른 요소: <img> '[그림]'" in prompt and 'class="logo"' in prompt
+    assert "그 사이 사람이 직접 고친 곳" in prompt and "다음 호는 곧 나옵니다." in prompt
+    assert "그 사이 되돌린 것: 되돌림(사람의 수정" in prompt and "다시 함(사람의 수정" in prompt
+    assert "스크립트 오류 TypeError" in prompt and "img/night.jpg" in prompt
+    assert "[지금 문서의 개요]" in prompt and "장 단위: <section class=card> 5개" in prompt
+    for text in [prompt] + [r["content"][0]["text"] for r in log["results"]]:
+        assert not BASE64_RUN.search(text), "a long base64 run reached Claude"
+    assert store.events(doc)[-1]["type"] == "done"
+    # the next request carries only what happened after this one
+    scripts.append([("result", 0.01)])
+    _run_turn(agent, doc, "다음 요청")
+    assert "그 사이 사람이 직접 고친 곳" not in log["prompts"][1] and "되돌린 것" not in log["prompts"][1]
+
+
+def test_a_stale_pick_is_said_not_sent(tmp_path):
+    store, doc, agent, scripts, log = _setup(tmp_path)
+    scripts.append([("result", 0.01)])
+    _run_turn(agent, doc, "이거 고쳐줘", picked={"k": 3, "key": "0" * 12})
+    assert "그 사이 바뀌어 싣지 못했습니다" in log["prompts"][0]
+
+
+def test_login_error_is_shown_and_the_turn_fails(tmp_path):
+    store, doc, agent, scripts, _ = _setup(tmp_path)
+    scripts.append([("error", "authentication_failed", "Not logged in"), ("result", 0.0)])
+    _run_turn(agent, doc, "제목 바꿔줘")
+    meta = store.get(doc)
+    errors = [e for e in store.events(doc) if e["type"] == "error"]
+    assert meta["status"] == "failed" and "로그인이 필요합니다" in errors[0]["text"]
+    assert store.current(doc) == CARD
+    scripts.append([("result", 0.01)])
+    _run_turn(agent, doc, "다시")  # a failed document can be sent to again
+    assert store.get(doc)["status"] == "idle"
+
+
+def test_missing_claude_cli_is_explained(tmp_path):
+    store, doc, agent, scripts, _ = _setup(tmp_path)
+    scripts.append([("raise", CLINotFoundError("no claude"))])
+    _run_turn(agent, doc, "제목 바꿔줘")
+    assert "claude CLI" in [e for e in store.events(doc) if e["type"] == "error"][0]["text"]
+
+
+def test_stop_ends_the_turn_and_keeps_the_edits_made_so_far(tmp_path):
+    store, doc, agent, scripts, _ = _setup(tmp_path)
+    scripts.append(
+        [("tool", "html_edit", {"edits": [{"old": "고맙습니다", "new": "감사합니다"}]}), ("wait",)]
+    )
+
+    async def go():
+        await agent.send(doc, "마지막 장 고쳐줘")
+        task = agent.tasks[doc]
+        for _ in range(100):
+            if store.version(store.get(doc)) == 1:
+                break
+            await asyncio.sleep(0.01)
+        with pytest.raises(Busy):
+            await agent.send(doc, "또")
+        with pytest.raises(Busy):
+            store.move(doc, "undo")  # no undo while the turn runs
+        assert await agent.stop(doc)
+        await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(go())
+    meta = store.get(doc)
+    assert meta["status"] == "stopped" and "감사합니다" in store.current(doc)
+    assert [e["type"] for e in store.events(doc)][-2:] == ["stopped", "done"]
+    store.move(doc, "undo")  # after the stop the turn's edit can be undone
+    assert store.current(doc) == CARD
+
+
+def test_send_refuses_empty_too_long_and_unknown_model(tmp_path):
+    store, doc, agent, scripts, _ = _setup(tmp_path)
+
+    async def go():
+        for text, model in (("", None), ("x" * 9000, None), ("hi", "gpt-4")):
+            with pytest.raises(AgentError):
+                await agent.send(doc, text, model=model)
+
+    asyncio.run(go())
+    assert store.events(doc) == []
+
+
+def test_a_chosen_model_is_used_and_remembered(tmp_path):
+    store, doc, agent, scripts, log = _setup(tmp_path)
+    scripts.append([("result", 0.01)])
+    _run_turn(agent, doc, "hi", model="claude-opus-5-5")
+    assert log["options"].model == "claude-opus-5-5" and store.get(doc)["model"] == "claude-opus-5-5"
+    assert store.events(doc)[0]["model"] == "claude-opus-5-5"
+
+
+def test_html_check_reports_the_preview_or_says_it_could_not(tmp_path):
+    store, doc, agent, scripts, log = _setup(tmp_path, check_wait=0.5)
+    scripts.append([("tool", "html_check", {}), ("result", 0.0)])
+    _run_turn(agent, doc, "확인해줘")  # no screen open
+    assert log["results"][0]["content"][0]["text"] == NO_SCREEN
+
+    async def with_screen(report):
+        queue = agent.bus.subscribe(doc)  # a screen watches the document
+        if report:
+            store.patch(doc, check={"v": 0, "errors": ["ReferenceError: chart is not defined"], "failed": []})
+        await agent.send(doc, "확인해줘")
+        await agent.tasks[doc]
+        agent.bus.unsubscribe(doc, queue)
+
+    scripts.append([("tool", "html_check", {}), ("result", 0.0)])
+    asyncio.run(with_screen(report=True))
+    assert "ReferenceError: chart is not defined" in log["results"][1]["content"][0]["text"]
+    store.patch(doc, check={"v": 99})  # a report for another version does not count
+    scripts.append([("tool", "html_check", {}), ("result", 0.0)])
+    asyncio.run(with_screen(report=False))  # waits, then gives up
+    assert log["results"][2]["content"][0]["text"] == NO_SCREEN
+
+
+def test_deltas_are_published_live_but_not_recorded(tmp_path):
+    store, doc, agent, scripts, _ = _setup(tmp_path)
+    scripts.append([("delta", "안"), ("delta", "녕"), ("text", "안녕"), ("result", 0.0)])
+    seen = []
+
+    async def go():
+        queue = agent.bus.subscribe(doc)
+        await agent.send(doc, "인사")
+        await agent.tasks[doc]
+        while not queue.empty():
+            seen.append(queue.get_nowait())
+
+    asyncio.run(go())
+    assert [e["text"] for e in seen if e["type"] == "delta"] == ["안", "녕"]
+    assert "delta" not in [e["type"] for e in store.events(doc)]
