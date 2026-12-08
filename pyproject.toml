@@ -1,0 +1,49 @@
+[project]
+name = "html-ppt-editor"
+version = "0.1.0"
+description = "올린 HTML(카드뉴스·HTML 슬라이드·페이지)을 Claude 와 대화하며, 또 미리보기에서 손으로 고치고 내려받는 로컬 웹 서비스"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = [
+    "claude-agent-sdk>=0.2.190",
+    "fastapi>=0.165.2",
+    "jinja2>=3.1.6",
+    "python-multipart>=0.0.34",
+    "uvicorn[standard]>=0.56.0",
+]
+
+[project.scripts]
+html-ppt-editor = "html_ppt_editor.__main__:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/html_ppt_editor"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Form", "fastapi.File", "fastapi.Query"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/html_ppt_editor/**/*.py" = ["E501"]
+"tests/**/*.py" = ["E501"]
+"scripts/**/*.py" = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
