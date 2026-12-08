@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2026 하반기 서비스 회고</title>
+<style>
+  :root { --bg: #0f172a; --fg: #e2e8f0; --accent: #38bdf8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font-family: "Pretendard", system-ui, sans-serif; }
+  .slide { width: 960px; height: 540px; margin: 24px auto; padding: 56px 64px; background: #1e293b; border-radius: 16px; position: relative; overflow: hidden; }
+  .slide h1 { font-size: 44px; margin: 0 0 16px; }
+  .slide h2 { font-size: 32px; margin: 0 0 24px; color: var(--accent); }
+  .slide ul { font-size: 22px; line-height: 1.6; }
+  .slide .num { position: absolute; right: 32px; bottom: 24px; font-size: 14px; opacity: .6; }
+  .kpi { display: flex; gap: 24px; }
+  .kpi div { flex: 1; background: #0b1220; border-radius: 12px; padding: 20px; font-size: 18px; }
+  .kpi b { display: block; font-size: 40px; color: var(--accent); }
+</style>
+</head>
+<body>
+<section class="slide" id="s1">
+  <h1>2026 하반기 서비스 회고</h1>
+  <p>제품팀 · 2026년 12월</p>
+  <span class="num">1</span>
+</section>
+<section class="slide" id="s2">
+  <h2>핵심 지표</h2>
+  <div class="kpi">
+    <div><b>1.2M</b>월간 활성 사용자</div>
+    <div><b>38%</b>재방문율</div>
+    <div><b>4.6</b>앱 평점</div>
+  </div>
+  <span class="num">2</span>
+</section>
+<section class="slide" id="s3">
+  <h2>잘한 점</h2>
+  <ul>
+    <li>온보딩 단계를 5단계에서 3단계로 줄였다</li>
+    <li>검색 응답 시간을 절반으로 줄였다</li>
+    <li>고객 문의 응답을 하루 안에 끝냈다</li>
+  </ul>
+  <span class="num">3</span>
+</section>
+<section class="slide" id="s4">
+  <h2>아쉬운 점</h2>
+  <ul>
+    <li>결제 오류가 두 번 났다</li>
+    <li>안드로이드 출시가 3주 늦었다</li>
+  </ul>
+  <span class="num">4</span>
+</section>
+<section class="slide" id="s5">
+  <h2>2027 상반기 계획</h2>
+  <ul>
+    <li>추천 기능 정식 출시</li>
+    <li>웹 버전 리뉴얼</li>
+    <li>B2B 요금제 시범 운영</li>
+  </ul>
+  <span class="num">5</span>
+</section>
+<section class="slide" id="s6">
+  <h1>감사합니다</h1>
+  <p>질문은 #product-retro 채널로</p>
+  <span class="num">6</span>
+</section>
+<script>
+  document.addEventListener('keydown', function (e) {
+    var slides = document.querySelectorAll('.slide');
+    var y = window.scrollY, h = 588;
+    if (e.key === 'ArrowDown' || e.key === 'PageDown') window.scrollTo({ top: Math.min(y + h, h * (slides.length - 1)), behavior: 'smooth' });
+    if (e.key === 'ArrowUp' || e.key === 'PageUp') window.scrollTo({ top: Math.max(y - h, 0), behavior: 'smooth' });
+  });
+</script>
+</body>
+</html>
