@@ -1,0 +1,276 @@
+"""Documents on disk: one folder per uploaded document, under the data folder.
+
+    <data>/docs/<id>/
+        meta.json        state: name, how the upload was encoded, versions, head, Claude session, turn, cost, status
+        original.bin     the bytes that were uploaded (a .html, or the .zip)
+        files/           the zip's entries, as uploaded (only for a zip; pictures swapped in later go here too)
+        versions/<n>.html  every version of the document text, UTF-8 (the download re-encodes it as uploaded)
+        events.jsonl     the conversation and everything that happened, one JSON object per line
+        lock             held while anything is written
+
+Every change to the document, by the person or by Claude, goes through `commit` under the one lock, so
+neither overwrites the other; each change that alters the text becomes the next version. Undo moves the
+head back one step (one step = one edit by the person, or every edit Claude made in one turn) and keeps the
+versions after it for redo, until a new change is made.
+"""
+
+import fcntl
+import json
+import re
+import secrets
+import shutil
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+
+DOC_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")
+WHAT_MAX = 300
+ACTIVE = ("running",)  # a Claude turn is running
+
+
+class StoreError(Exception):
+    """Something the person can be told (one line)."""
+
+
+class NotFound(StoreError):
+    pass
+
+
+class Busy(StoreError):
+    pass
+
+
+def now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(path)
+
+
+class Store:
+    def __init__(self, root: Path):
+        self.root = Path(root)
+        self.docs = self.root / "docs"
+        self.docs.mkdir(parents=True, exist_ok=True)
+
+    # ── where ──
+    def dir(self, doc_id: str) -> Path:
+        if not DOC_ID.fullmatch(doc_id or ""):
+            raise NotFound("없는 문서입니다.")
+        path = self.docs / doc_id
+        if not (path / "meta.json").is_file():
+            raise NotFound("없는 문서입니다.")
+        return path
+
+    def files_dir(self, doc_id: str) -> Path:
+        return self.dir(doc_id) / "files"
+
+    @contextmanager
+    def locked(self, doc_id: str) -> Iterator[None]:
+        with open(self.dir(doc_id) / "lock", "a+b") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
+    # ── meta ──
+    def get(self, doc_id: str) -> dict:
+        return json.loads((self.dir(doc_id) / "meta.json").read_text(encoding="utf-8"))
+
+    def _save(self, meta: dict) -> dict:
+        meta["updated_at"] = now()
+        _write(
+            self.docs / meta["id"] / "meta.json",
+            json.dumps(meta, ensure_ascii=False, indent=1).encode("utf-8"),
+        )
+        return meta
+
+    def patch(self, doc_id: str, **changes) -> dict:
+        with self.locked(doc_id):
+            meta = self.get(doc_id)
+            meta.update(changes)
+            return self._save(meta)
+
+    def listing(self) -> list[dict]:
+        found = []
+        for path in self.docs.iterdir():
+            if DOC_ID.fullmatch(path.name) and (path / "meta.json").is_file():
+                try:
+                    found.append(json.loads((path / "meta.json").read_text(encoding="utf-8")))
+                except (OSError, ValueError):
+                    continue
+        return sorted(found, key=lambda m: m.get("updated_at", ""), reverse=True)
+
+    # ── create / delete ──
+    def create(
+        self,
+        *,
+        name: str,
+        kind: str,
+        main: str,
+        encoding: str,
+        bom: bool,
+        text: str,
+        original: bytes,
+        files: dict[str, bytes] | None = None,
+        model: str = "",
+    ) -> dict:
+        doc_id = f"{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
+        path = self.docs / doc_id
+        path.mkdir(parents=True)
+        _write(path / "original.bin", original)
+        for rel, data in (files or {}).items():
+            _write(path / "files" / rel, data)
+        _write(path / "versions" / "0.html", text.encode("utf-8"))
+        (path / "events.jsonl").touch()
+        meta = {
+            "id": doc_id, "name": name, "kind": kind, "main": main, "encoding": encoding, "bom": bom,
+            "size": len(original), "created_at": now(), "status": "idle", "model": model, "sdk_session": None,
+            "turn": 0, "cost_usd": 0.0, "seq": 0, "head": 0, "events_n": 0, "told": 0, "check": None, "view": None,
+            "hist": [{"n": 0, "by": "upload", "turn": 0, "at": now(), "what": "올린 원본"}],
+        }  # fmt: skip
+        return self._save(meta)
+
+    def delete(self, doc_id: str) -> None:
+        meta = self.get(doc_id)
+        if meta["status"] in ACTIVE:
+            raise Busy("Claude 가 고치는 중입니다 — 멈춘 뒤에 지워 주세요.")
+        shutil.rmtree(self.dir(doc_id))
+
+    # ── the document text ──
+    def version_text(self, doc_id: str, n: int) -> str:
+        return (self.dir(doc_id) / "versions" / f"{n}.html").read_bytes().decode("utf-8")
+
+    def current(self, doc_id: str, meta: dict | None = None) -> str:
+        meta = meta or self.get(doc_id)
+        return self.version_text(doc_id, meta["hist"][meta["head"]]["n"])
+
+    @staticmethod
+    def version(meta: dict) -> int:
+        """The number of the version the screen should show (changes whenever the head moves)."""
+        return int(meta["hist"][meta["head"]]["n"])
+
+    @staticmethod
+    def can(meta: dict) -> dict[str, bool]:
+        return {"undo": meta["head"] > 0, "redo": meta["head"] < len(meta["hist"]) - 1}
+
+    def commit(
+        self, doc_id: str, change: Callable[[str], tuple[str, list[str]]], by: str, turn: int = 0
+    ) -> tuple[dict, list[str], bool]:
+        """Apply change(text) -> (new text, what was done) to the current version under the lock, and write the
+        result as the next version → (meta, what was done, changed?). An exception in change changes nothing.
+        Versions after the head (what redo would bring back) are dropped by a new change."""
+        with self.locked(doc_id):
+            meta = self.get(doc_id)
+            text = self.current(doc_id, meta)
+            new, said = change(text)
+            if new == text:
+                return meta, said, False
+            root = self.dir(doc_id)
+            for gone in meta["hist"][meta["head"] + 1 :]:
+                (root / "versions" / f"{gone['n']}.html").unlink(missing_ok=True)
+            meta["seq"] += 1
+            entry = {
+                "n": meta["seq"],
+                "by": by,
+                "turn": turn if by == "ai" else 0,
+                "at": now(),
+                "what": " · ".join(said)[:WHAT_MAX],
+            }
+            meta["hist"] = meta["hist"][: meta["head"] + 1] + [entry]
+            meta["head"] = len(meta["hist"]) - 1
+            _write(root / "versions" / f"{entry['n']}.html", new.encode("utf-8"))
+            return self._save(meta), said, True
+
+    # ── undo / redo ──
+    @staticmethod
+    def _back(hist: list[dict], head: int) -> int:
+        i = head
+        if hist[i]["by"] == "ai":  # every version of that Claude turn, in a row, is one step
+            while i - 1 >= 1 and hist[i - 1]["by"] == "ai" and hist[i - 1]["turn"] == hist[head]["turn"]:
+                i -= 1
+        return i - 1
+
+    @staticmethod
+    def _forward(hist: list[dict], head: int) -> int:
+        i = head + 1
+        if hist[i]["by"] == "ai":
+            while (
+                i + 1 < len(hist)
+                and hist[i + 1]["by"] == "ai"
+                and hist[i + 1]["turn"] == hist[head + 1]["turn"]
+            ):
+                i += 1
+        return i
+
+    def move(self, doc_id: str, kind: str, actor: str = "사람") -> dict:
+        """Undo (kind 'undo') or redo one step. Refused while Claude is editing (the turn's steps are not finished)."""
+        with self.locked(doc_id):
+            meta = self.get(doc_id)
+            if meta["status"] in ACTIVE:
+                raise Busy(
+                    "Claude 가 고치는 중에는 되돌리거나 다시 할 수 없습니다 — 끝나거나 멈춘 뒤에 해 주세요."
+                )
+            hist, head = meta["hist"], meta["head"]
+            if kind == "undo":
+                if head == 0:
+                    raise StoreError("더 되돌릴 것이 없습니다.")
+                to = self._back(hist, head)
+                moved = hist[to + 1 : head + 1]
+            else:
+                if head >= len(hist) - 1:
+                    raise StoreError("다시 할 것이 없습니다.")
+                to = self._forward(hist, head)
+                moved = hist[head + 1 : to + 1]
+            meta["head"] = to
+            meta = self._save(meta)
+        whose = "Claude" if moved[0]["by"] == "ai" else "사람"
+        self.append_event(
+            doc_id,
+            {"type": kind, "by": actor, "whose": whose, "what": " / ".join(e["what"] for e in moved)[:400]},
+        )
+        return meta
+
+    # ── events ──
+    def append_event(self, doc_id: str, event: dict) -> dict:
+        with self.locked(doc_id):
+            meta = self.get(doc_id)
+            meta["events_n"] = int(meta.get("events_n") or 0) + 1
+            event = {"n": meta["events_n"], "at": now(), **event}
+            with open(self.dir(doc_id) / "events.jsonl", "a", encoding="utf-8") as out:
+                out.write(json.dumps(event, ensure_ascii=False) + "\n")
+            self._save(meta)
+        return event
+
+    def events(self, doc_id: str, after: int = 0) -> list[dict]:
+        found = []
+        with open(self.dir(doc_id) / "events.jsonl", encoding="utf-8") as lines:
+            for line in lines:
+                if line.strip():
+                    event = json.loads(line)
+                    if event["n"] > after:
+                        found.append(event)
+        return found
+
+    # ── after a restart ──
+    def recover(self) -> list[str]:
+        """Turns that were running when the server stopped are over: mark them stopped (their edits stay as versions)."""
+        fixed = []
+        for meta in self.listing():
+            if meta["status"] in ACTIVE:
+                self.patch(meta["id"], status="stopped")
+                self.append_event(
+                    meta["id"],
+                    {
+                        "type": "stopped",
+                        "text": "서버가 다시 시작되어 그 요청은 멈췄습니다. 그때까지 고친 것은 판으로 남아 있습니다.",
+                    },
+                )
+                fixed.append(meta["id"])
+        return fixed
