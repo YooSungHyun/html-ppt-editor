@@ -1,0 +1,369 @@
+from pathlib import Path
+
+import pytest
+
+from html_ppt_editor import htmldoc
+from html_ppt_editor.htmldoc import StaleError
+
+FIX = Path(__file__).parent / "fixtures"
+CARD = (FIX / "cardnews.html").read_text(encoding="utf-8")
+SLIDES = (FIX / "slides.html").read_text(encoding="utf-8")
+
+
+def _frag_texts(src):
+    return [src[f.inner : f.inner_end] for f in htmldoc.fragments(src)]
+
+
+# ── stamp ────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("src", [CARD, SLIDES])
+def test_stamp_removed_gives_back_the_source(src):
+    stamped, frag_src, elems = htmldoc.stamp(src)
+    assert stamped != src
+    assert htmldoc.unstamp(stamped) == src
+    assert frag_src == _frag_texts(src)
+    assert stamped.count('data-hpe-t="') == len(frag_src)
+    assert stamped.count('data-hpe-e="') == len(elems)
+
+
+def test_stamp_puts_markers_inside_start_tags_including_self_closing():
+    src = '<body><p>a<br/>b</p><img src="x.png"/><div>c</div></body>'
+    stamped, _, _ = htmldoc.stamp(src)
+    assert '<img src="x.png" data-hpe-e="1"/>' in stamped
+    assert '<p data-hpe-t="0" data-hpe-e="0">' in stamped
+
+
+# ── fragments ────────────────────────────────────────────────────────
+def test_fragments_of_a_card_deck():
+    texts = _frag_texts(CARD)
+    assert "가을 소식<br>한눈에 보기" in texts  # h1 with a line break
+    assert "<b>01</b> 방문객" in texts  # kicker: text + inline formatting
+    assert "<b>12만 명</b>이 다녀갔습니다[^1]" in texts  # li, footnote marker as written in the source
+    assert '주말 방문이 <span style="color:#F37321">62%</span>였습니다' in texts
+    assert all("data:" not in t for t in texts)  # the <img> logo alone is no text fragment
+    assert not any("createElement" in t for t in texts)  # nothing from the script
+    assert not any("font-face" in t for t in texts)  # nothing from the style
+    assert "근거" in texts  # summary of the refs
+
+
+def test_outermost_fragment_only():
+    src = "<body><p><span>hi <b>there</b></span></p><div><h2>t</h2><p>x</p></div></body>"
+    assert _frag_texts(src) == ["<span>hi <b>there</b></span>", "t", "x"]
+
+
+def test_omitted_end_tags_are_closed_by_the_next_sibling():
+    src = "<body><ul><li>one<li>two</ul><p>first<p>second</body>"
+    assert _frag_texts(src) == ["one", "two", "first", "second"]
+
+
+# ── patch_fragment ───────────────────────────────────────────────────
+def test_patch_changes_only_that_fragment():
+    texts = _frag_texts(CARD)
+    n = texts.index("지난달 방문객은<br>12만 명이었습니다")
+    out = htmldoc.patch_fragment(CARD, n, texts[n], "지난달 방문객은<br><b>13만 명</b>이었습니다")
+    i = CARD.index("지난달 방문객은")
+    assert out[:i] == CARD[:i]
+    assert out[i:].startswith("지난달 방문객은<br><b>13만 명</b>이었습니다</h2>")
+    tail = CARD[CARD.index("</h2>", i) :]
+    assert out.endswith(tail)
+
+
+def test_patch_refuses_when_the_source_changed_under_the_preview():
+    texts = _frag_texts(CARD)
+    n = texts.index("석 달 연속<br>늘었습니다")
+    with pytest.raises(StaleError):
+        htmldoc.patch_fragment(CARD, n, "석 달 연속 늘었습니다", "x")  # the preview saw something else
+    with pytest.raises(StaleError):
+        htmldoc.patch_fragment(CARD, 999, "x", "y")
+
+
+def test_patch_keeps_existing_tags_byte_for_byte_and_drops_unknown_ones():
+    texts = _frag_texts(CARD)
+    n = texts.index('주말 방문이 <span style="color:#F37321">62%</span>였습니다')
+    new = '주말 방문이 <span style="color: rgb(243, 115, 33);">64%</span>였습니다<script>alert(1)</script><img src=x onerror="alert(2)">'
+    out = htmldoc.patch_fragment(CARD, n, texts[n], new)
+    changed = out[CARD.index("주말 방문이") :].split("</li>")[0]
+    assert "<script" not in changed and "<img" not in changed and "onerror" not in changed
+    assert "alert(1)" in changed  # the script's text is kept as plain text, harmless
+    assert "<span" not in changed  # a restyled span the source did not have is reduced to its text
+    assert "64%" in changed
+
+
+def test_patch_with_the_same_content_spelled_differently_changes_nothing():
+    src = '<body><p>A&amp;B&nbsp;<a href="/x" class="k">링크</a></p></body>'
+    old = _frag_texts(src)[0]
+    same = 'A&amp;B\xa0<a class="k" href="/x">링크</a>'  # what a browser's innerHTML gives back
+    assert htmldoc.patch_fragment(src, 0, old, same) == src
+
+
+def test_patch_turns_editor_lines_into_br_and_drops_a_trailing_one():
+    src = "<body><p>one</p></body>"
+    out = htmldoc.patch_fragment(src, 0, "one", "one<div>two</div><br>")
+    assert out == "<body><p>one<br>two</p></body>"
+
+
+def test_patch_escapes_text():
+    src = "<body><h2>제목</h2></body>"
+    out = htmldoc.patch_fragment(src, 0, "제목", "a &lt; b &amp; c")
+    assert out == "<body><h2>a &lt; b &amp; c</h2></body>"
+
+
+# ── elements ─────────────────────────────────────────────────────────
+def _elem(src, tag, text):
+    for k, e in enumerate(htmldoc.elements(src)):
+        if e.tag == tag and text in src[e.start : e.end]:
+            return k, e
+    raise AssertionError(f"no <{tag}> with {text!r}")
+
+
+def test_element_list_skips_script_style_and_svg_insides():
+    src = "<body><div>a<svg><g><text>t</text></g></svg></div><script>x</script><style>p{}</style></body>"
+    tags = [e.tag for e in htmldoc.elements(src)]
+    assert tags == ["div", "svg"]
+
+
+def test_element_delete_removes_its_whole_line():
+    k, e = _elem(SLIDES, "li", "결제 오류가")
+    out, did, sel = htmldoc.apply_element(SLIDES, k, e.key, "del")
+    assert "결제 오류가" not in out
+    assert out == SLIDES.replace("    <li>결제 오류가 두 번 났다</li>\n", "")
+    assert sel is None and "지움" in did
+
+
+def test_element_duplicate_inserts_a_copy_on_its_own_line_and_selects_it():
+    k, e = _elem(SLIDES, "section", 'id="s4"')
+    out, _, sel = htmldoc.apply_element(SLIDES, k, e.key, "dup")
+    assert out.count('id="s4"') == 2
+    assert out.count("<section") == SLIDES.count("<section") + 1
+    copy = htmldoc.elements(out)[sel]
+    assert copy.tag == "section" and copy.start > e.start and out[copy.start : copy.end] == SLIDES[e.start : e.end]
+
+
+def test_element_up_and_down_swap_with_the_neighbour():
+    k, e = _elem(SLIDES, "section", 'id="s3"')
+    up, _, sel = htmldoc.apply_element(SLIDES, k, e.key, "up")
+    assert up.index('id="s3"') < up.index('id="s2"')
+    assert sorted(up) == sorted(SLIDES)  # nothing lost, nothing added
+    moved = htmldoc.elements(up)[sel]
+    assert 'id="s3"' in up[moved.start : moved.end]
+    back, _, _ = htmldoc.apply_element(up, sel, moved.key, "down")
+    assert back == SLIDES
+
+
+def test_element_move_at_the_edge_is_refused():
+    k, e = _elem(SLIDES, "section", 'id="s1"')
+    with pytest.raises(htmldoc.DocError):
+        htmldoc.apply_element(SLIDES, k, e.key, "up")
+
+
+def test_element_stale_key_is_refused():
+    k, e = _elem(SLIDES, "h2", "잘한 점")
+    with pytest.raises(StaleError):
+        htmldoc.apply_element(SLIDES, k, "0" * 12, "del")
+    changed = SLIDES.replace("<h2>핵심 지표</h2>", "<h2>핵심</h2><p>new</p>")  # an element was added before it
+    with pytest.raises(StaleError):
+        htmldoc.apply_element(changed, k, e.key, "del")
+
+
+def test_describe_element_hides_data_and_caps_length():
+    k, e = _elem(CARD, "img", "data:image/png")
+    d = htmldoc.describe_element(CARD, htmldoc.elements(CARD)[k])
+    assert d["tag"] == "img" and "base64,…" in d["snippet"] and len(d["snippet"]) < 200
+    k, e = _elem(CARD, "div", 'class="deck"')
+    assert htmldoc.describe_element(CARD, e)["text"].startswith("[그림] 가을 소식 ⏎ 한눈에 보기")
+    long = "<body><div>" + "<p>문단</p>" * 1000 + "</div></body>"
+    d = htmldoc.describe_element(long, htmldoc.elements(long)[0])
+    assert len(d["snippet"]) < htmldoc.SNIPPET_MAX + 40 and d["snippet"].endswith("자 줄임)")
+
+
+# ── fold / outline / read / search ──────────────────────────────────
+def test_fold_hides_every_data_blob_and_unfold_restores_the_source():
+    f = htmldoc.fold(CARD)
+    assert len(f.blobs) == 2  # the font and the logo
+    assert "base64," not in f.view and "⟦DATA#0 font/woff2" in f.view and "⟦DATA#1 image/png" in f.view
+    assert htmldoc.unfold(f.view, f) == CARD
+
+
+def test_unfold_refuses_changed_or_invented_placeholders_but_allows_delete_and_copy():
+    f = htmldoc.fold(CARD)
+    with pytest.raises(htmldoc.EditError):
+        htmldoc.unfold(f.view.replace(f.tokens[1], f.tokens[1].replace("image/png", "image/jpeg")), f)
+    with pytest.raises(htmldoc.EditError):
+        htmldoc.unfold(f.view + "⟦DATA#7 image/png 1KB⟧", f)
+    with pytest.raises(htmldoc.EditError):
+        htmldoc.unfold(f.view.replace(f.tokens[1], f.tokens[1][:-1]), f)  # a broken placeholder
+    deleted = htmldoc.unfold(f.view.replace(f.tokens[1], ""), f)
+    assert f.blobs[1] not in deleted and f.blobs[0] in deleted
+    copied = htmldoc.unfold(f.view + f.tokens[1], f)
+    assert copied.count(f.blobs[1]) == 2
+
+
+@pytest.mark.parametrize(
+    "src, n, first, third",
+    [
+        (CARD, 5, "[그림] 가을 소식 ⏎ 한눈에 보기", "02 월별 추이 석 달 연속 ⏎ 늘었습니다"),
+        (SLIDES, 6, "2026 하반기 서비스 회고", "잘한 점"),
+    ],
+)
+def test_units_find_the_slides_or_cards(src, n, first, third):
+    found = htmldoc.units(src)
+    assert len(found) == n
+    assert found[0].label == first and found[2].label == third
+
+
+def test_a_plain_page_has_no_units_and_the_outline_lists_top_elements():
+    page = "<html><body><h1>안내</h1><p>첫 문단</p><p>둘째 문단</p><footer>끝</footer></body></html>"
+    assert htmldoc.units(page) == []
+    assert "본문의 맨 위 요소 4개" in htmldoc.outline(page)
+
+
+def test_outline_reads_and_search_show_no_base64():
+    out = htmldoc.outline(CARD)
+    assert "장 단위: <section class=card> 5개" in out and "[4] 45-50줄" in out
+    assert "<script> 59-69줄" in out
+    unit = htmldoc.read_unit(CARD, 4)
+    assert unit.startswith("45|") and "야간 개장" in unit and unit.rstrip().endswith("</section>")
+    assert "base64," not in htmldoc.read_lines(CARD) and "⟦DATA#0" in htmldoc.read_lines(CARD, 8, 8)
+    assert htmldoc.search(CARD, "방문객").count("\n") == 2  # three lines
+    with pytest.raises(htmldoc.DocError):
+        htmldoc.read_unit(CARD, 6)
+
+
+def test_read_is_capped():
+    big = "<body>" + "\n".join(f"<p>{i} " + "가" * 100 + "</p>" for i in range(2000)) + "</body>"
+    text = htmldoc.read_lines(big)
+    assert len(text) <= htmldoc.READ_MAX + 200 and "이어서 읽으려면 start=" in text
+
+
+# ── apply_edits (Claude's batch) ─────────────────────────────────────
+NODE = __import__("shutil").which("node")
+
+
+def test_edit_batch_changes_only_the_old_texts():
+    out, said = htmldoc.apply_edits(
+        SLIDES,
+        [
+            {"old": "<h2>잘한 점</h2>", "new": "<h2>잘한 점 세 가지</h2>"},
+            {"old": "    <li>안드로이드 출시가 3주 늦었다</li>\n", "new": "    <li>안드로이드 출시가 3주 늦었다</li>\n    <li>고객센터 대기 시간이 길었다</li>\n"},
+        ],
+    )
+    expect = SLIDES.replace("<h2>잘한 점</h2>", "<h2>잘한 점 세 가지</h2>").replace(
+        "    <li>안드로이드 출시가 3주 늦었다</li>\n", "    <li>안드로이드 출시가 3주 늦었다</li>\n    <li>고객센터 대기 시간이 길었다</li>\n"
+    )
+    assert out == expect
+    assert said[0].startswith("37줄: '<h2>잘한 점</h2>'")
+
+
+def test_edit_all_replaces_every_place():
+    out, said = htmldoc.apply_edits(SLIDES, {"old": "#1e293b", "new": "#1e3a8a", "all": True})
+    assert out == SLIDES.replace("#1e293b", "#1e3a8a")
+    out, said = htmldoc.apply_edits(SLIDES, [{"old": "<li>", "new": "<li class='x'>", "all": True}])
+    assert out.count("<li class='x'>") == SLIDES.count("<li>") and "외 " in said[0]
+
+
+@pytest.mark.parametrize(
+    "edits, why",
+    [
+        ({"old": "없는 글", "new": "x"}, "찾지 못했습니다"),
+        ({"old": "<li>", "new": "<li class='x'>"}, "곳에 있습니다"),
+        ({"old": "", "new": "x"}, "비어 있습니다"),
+        ([{"old": "<h2>잘한 점</h2>", "new": "<h2>A</h2>"}, {"old": "없는 글", "new": "x"}], "2번째"),  # the first is undone too
+        ({"old": "<h2>잘한 점</h2>", "new": "<h2>잘한 점"}, "짝이 맞지 않게"),
+        ({"old": '<section class="slide" id="s4">', "new": ""}, "짝이 맞지 않게"),
+        ({"old": "  </ul>\n  <span class=\"num\">3</span>", "new": '  <span class="num">3</span>'}, "짝이 맞지 않게"),
+        ("not a list", "하나 이상"),
+    ],
+)
+def test_edit_batch_is_refused_whole(edits, why):
+    with pytest.raises(htmldoc.EditError, match=why):
+        htmldoc.apply_edits(SLIDES, edits)
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_edit_that_breaks_a_script_is_refused_and_a_good_one_passes():
+    with pytest.raises(htmldoc.EditError, match="문법 오류"):
+        htmldoc.apply_edits(SLIDES, {"old": "var slides = document", "new": "var slides = (document"}, node=NODE)
+    out, said = htmldoc.apply_edits(SLIDES, {"old": "var y = window.scrollY, h = 588;", "new": "var y = window.scrollY, h = 600;"}, node=NODE)
+    assert "h = 600" in out and not any("확인하지 못했습니다" in s for s in said)
+
+
+def test_without_node_a_script_change_is_applied_with_a_warning():
+    out, said = htmldoc.apply_edits(SLIDES, {"old": "h = 588", "new": "h = 600"}, node=None)
+    assert "h = 600" in out and "확인하지 못했습니다" in said[-1]
+
+
+def test_edit_keeps_folded_blobs_and_may_delete_a_picture():
+    f = htmldoc.fold(CARD)
+    logo = f'<img class="logo" src="{f.tokens[1]}" alt="로고" width="48" height="48">'
+    assert logo in f.view
+    out, _ = htmldoc.apply_edits(CARD, {"old": "<h1>가을 소식<br>한눈에 보기</h1>", "new": "<h1>가을 소식</h1>"})
+    assert out == CARD.replace("<h1>가을 소식<br>한눈에 보기</h1>", "<h1>가을 소식</h1>")
+    out, _ = htmldoc.apply_edits(CARD, {"old": "    " + logo + "\n", "new": ""})
+    assert f.blobs[1] not in out and f.blobs[0] in out
+    with pytest.raises(htmldoc.EditError, match="자리표"):
+        htmldoc.apply_edits(CARD, {"old": f.tokens[1], "new": "⟦DATA#1 image/png 9KB⟧"})
+
+
+def test_an_edit_that_changes_nothing_reports_nothing():
+    assert htmldoc.apply_edits(SLIDES, {"old": "잘한 점", "new": "잘한 점"}) == (SLIDES, [])
+
+
+# ── set_image_src ────────────────────────────────────────────────────
+def test_image_swap_changes_only_the_src_value():
+    k, e = _elem(CARD, "img", "img/night.jpg")
+    out, did = htmldoc.set_image_src(CARD, k, e.key, "img/up-0123456789abcdef.png")
+    assert out == CARD.replace('src="img/night.jpg"', 'src="img/up-0123456789abcdef.png"')
+    assert "야간 개장 사진" in did
+    k, e = _elem(CARD, "img", "data:image/png")
+    out, _ = htmldoc.set_image_src(CARD, k, e.key, "data:image/jpeg;base64,AAAA")
+    assert 'class="logo" src="data:image/jpeg;base64,AAAA" alt="로고"' in out
+    assert htmldoc.fold(CARD).blobs[0] in out  # the font is untouched
+
+
+def test_image_swap_refuses_non_images_bad_addresses_and_stale_keys():
+    k, e = _elem(CARD, "h2", "석 달 연속")
+    with pytest.raises(htmldoc.DocError, match="그림"):
+        htmldoc.set_image_src(CARD, k, e.key, "img/x.png")
+    k, e = _elem(CARD, "img", "img/night.jpg")
+    with pytest.raises(htmldoc.DocError, match="주소"):
+        htmldoc.set_image_src(CARD, k, e.key, 'x.png" onerror="alert(1)')
+    with pytest.raises(StaleError):
+        htmldoc.set_image_src(CARD, k, "f" * 12, "img/x.png")
+
+
+def test_image_swap_adds_a_src_when_there_was_none():
+    src = '<body><img alt="빈 그림"></body>'
+    out, _ = htmldoc.set_image_src(src, 0, htmldoc.elements(src)[0].key, "img/a.png")
+    assert out == '<body><img alt="빈 그림" src="img/a.png"></body>'
+
+
+def test_crlf_document_takes_multi_line_edits_written_with_lf_and_stays_crlf():
+    crlf = SLIDES.replace("\n", "\r\n")
+    assert "\r" not in htmldoc.read_unit(crlf, 4) and htmldoc.read_unit(crlf, 4) == htmldoc.read_unit(SLIDES, 4)
+    old = "  <ul>\n    <li>결제 오류가 두 번 났다</li>\n"
+    new = "  <ul>\n    <li>결제 오류가 한 번 났다</li>\n"
+    out, said = htmldoc.apply_edits(crlf, {"old": old, "new": new})
+    assert out == crlf.replace("결제 오류가 두 번 났다", "결제 오류가 한 번 났다")
+    assert out.count("\r\n") == crlf.count("\r\n") and "\n" not in out.replace("\r\n", "")
+
+
+def test_mixed_line_breaks_are_left_as_they_are():
+    mixed = SLIDES.replace("<h2>잘한 점</h2>\n", "<h2>잘한 점</h2>\r\n")
+    out, _ = htmldoc.apply_edits(mixed, {"old": "<h2>잘한 점</h2>\r\n", "new": "<h2>잘한 점!</h2>\r\n"})
+    assert out == mixed.replace("잘한 점</h2>", "잘한 점!</h2>")
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_only_javascript_is_syntax_checked_and_modules_as_modules():
+    page = (
+        '<body><p>x</p><script type="application/ld+json">{"name": "a"}</script>'
+        '<script type="module">import {a} from "./a.js"; export const b = a;</script>'
+        '<script type="text/template"><div>{{ name }}</div></script></body>'
+    )
+    out, _ = htmldoc.apply_edits(page, {"old": '{"name": "a"}', "new": '{"name": "b",}'}, node=NODE)  # not JS: not checked
+    assert '{"name": "b",}' in out
+    out, _ = htmldoc.apply_edits(page, {"old": "export const b = a;", "new": "export const b = a + 1;"}, node=NODE)
+    assert "a + 1" in out
+    with pytest.raises(htmldoc.EditError, match="문법 오류"):
+        htmldoc.apply_edits(page, {"old": "export const b = a;", "new": "export const b = (a;"}, node=NODE)
+    out, _ = htmldoc.apply_edits(page, {"old": "{{ name }}", "new": "{{ title }}"}, node=NODE)
+    assert "{{ title }}" in out
