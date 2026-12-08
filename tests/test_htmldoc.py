@@ -135,7 +135,11 @@ def test_element_duplicate_inserts_a_copy_on_its_own_line_and_selects_it():
     assert out.count('id="s4"') == 2
     assert out.count("<section") == SLIDES.count("<section") + 1
     copy = htmldoc.elements(out)[sel]
-    assert copy.tag == "section" and copy.start > e.start and out[copy.start : copy.end] == SLIDES[e.start : e.end]
+    assert (
+        copy.tag == "section"
+        and copy.start > e.start
+        and out[copy.start : copy.end] == SLIDES[e.start : e.end]
+    )
 
 
 def test_element_up_and_down_swap_with_the_neighbour():
@@ -159,7 +163,9 @@ def test_element_stale_key_is_refused():
     k, e = _elem(SLIDES, "h2", "잘한 점")
     with pytest.raises(StaleError):
         htmldoc.apply_element(SLIDES, k, "0" * 12, "del")
-    changed = SLIDES.replace("<h2>핵심 지표</h2>", "<h2>핵심</h2><p>new</p>")  # an element was added before it
+    changed = SLIDES.replace(
+        "<h2>핵심 지표</h2>", "<h2>핵심</h2><p>new</p>"
+    )  # an element was added before it
     with pytest.raises(StaleError):
         htmldoc.apply_element(changed, k, e.key, "del")
 
@@ -243,11 +249,15 @@ def test_edit_batch_changes_only_the_old_texts():
         SLIDES,
         [
             {"old": "<h2>잘한 점</h2>", "new": "<h2>잘한 점 세 가지</h2>"},
-            {"old": "    <li>안드로이드 출시가 3주 늦었다</li>\n", "new": "    <li>안드로이드 출시가 3주 늦었다</li>\n    <li>고객센터 대기 시간이 길었다</li>\n"},
+            {
+                "old": "    <li>안드로이드 출시가 3주 늦었다</li>\n",
+                "new": "    <li>안드로이드 출시가 3주 늦었다</li>\n    <li>고객센터 대기 시간이 길었다</li>\n",
+            },
         ],
     )
     expect = SLIDES.replace("<h2>잘한 점</h2>", "<h2>잘한 점 세 가지</h2>").replace(
-        "    <li>안드로이드 출시가 3주 늦었다</li>\n", "    <li>안드로이드 출시가 3주 늦었다</li>\n    <li>고객센터 대기 시간이 길었다</li>\n"
+        "    <li>안드로이드 출시가 3주 늦었다</li>\n",
+        "    <li>안드로이드 출시가 3주 늦었다</li>\n    <li>고객센터 대기 시간이 길었다</li>\n",
     )
     assert out == expect
     assert said[0].startswith("37줄: '<h2>잘한 점</h2>'")
@@ -266,10 +276,16 @@ def test_edit_all_replaces_every_place():
         ({"old": "없는 글", "new": "x"}, "찾지 못했습니다"),
         ({"old": "<li>", "new": "<li class='x'>"}, "곳에 있습니다"),
         ({"old": "", "new": "x"}, "비어 있습니다"),
-        ([{"old": "<h2>잘한 점</h2>", "new": "<h2>A</h2>"}, {"old": "없는 글", "new": "x"}], "2번째"),  # the first is undone too
+        (
+            [{"old": "<h2>잘한 점</h2>", "new": "<h2>A</h2>"}, {"old": "없는 글", "new": "x"}],
+            "2번째",
+        ),  # the first is undone too
         ({"old": "<h2>잘한 점</h2>", "new": "<h2>잘한 점"}, "짝이 맞지 않게"),
         ({"old": '<section class="slide" id="s4">', "new": ""}, "짝이 맞지 않게"),
-        ({"old": "  </ul>\n  <span class=\"num\">3</span>", "new": '  <span class="num">3</span>'}, "짝이 맞지 않게"),
+        (
+            {"old": '  </ul>\n  <span class="num">3</span>', "new": '  <span class="num">3</span>'},
+            "짝이 맞지 않게",
+        ),
         ("not a list", "하나 이상"),
     ],
 )
@@ -281,8 +297,14 @@ def test_edit_batch_is_refused_whole(edits, why):
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_edit_that_breaks_a_script_is_refused_and_a_good_one_passes():
     with pytest.raises(htmldoc.EditError, match="문법 오류"):
-        htmldoc.apply_edits(SLIDES, {"old": "var slides = document", "new": "var slides = (document"}, node=NODE)
-    out, said = htmldoc.apply_edits(SLIDES, {"old": "var y = window.scrollY, h = 588;", "new": "var y = window.scrollY, h = 600;"}, node=NODE)
+        htmldoc.apply_edits(
+            SLIDES, {"old": "var slides = document", "new": "var slides = (document"}, node=NODE
+        )
+    out, said = htmldoc.apply_edits(
+        SLIDES,
+        {"old": "var y = window.scrollY, h = 588;", "new": "var y = window.scrollY, h = 600;"},
+        node=NODE,
+    )
     assert "h = 600" in out and not any("확인하지 못했습니다" in s for s in said)
 
 
@@ -295,7 +317,9 @@ def test_edit_keeps_folded_blobs_and_may_delete_a_picture():
     f = htmldoc.fold(CARD)
     logo = f'<img class="logo" src="{f.tokens[1]}" alt="로고" width="48" height="48">'
     assert logo in f.view
-    out, _ = htmldoc.apply_edits(CARD, {"old": "<h1>가을 소식<br>한눈에 보기</h1>", "new": "<h1>가을 소식</h1>"})
+    out, _ = htmldoc.apply_edits(
+        CARD, {"old": "<h1>가을 소식<br>한눈에 보기</h1>", "new": "<h1>가을 소식</h1>"}
+    )
     assert out == CARD.replace("<h1>가을 소식<br>한눈에 보기</h1>", "<h1>가을 소식</h1>")
     out, _ = htmldoc.apply_edits(CARD, {"old": "    " + logo + "\n", "new": ""})
     assert f.blobs[1] not in out and f.blobs[0] in out
@@ -338,7 +362,9 @@ def test_image_swap_adds_a_src_when_there_was_none():
 
 def test_crlf_document_takes_multi_line_edits_written_with_lf_and_stays_crlf():
     crlf = SLIDES.replace("\n", "\r\n")
-    assert "\r" not in htmldoc.read_unit(crlf, 4) and htmldoc.read_unit(crlf, 4) == htmldoc.read_unit(SLIDES, 4)
+    assert "\r" not in htmldoc.read_unit(crlf, 4) and htmldoc.read_unit(crlf, 4) == htmldoc.read_unit(
+        SLIDES, 4
+    )
     old = "  <ul>\n    <li>결제 오류가 두 번 났다</li>\n"
     new = "  <ul>\n    <li>결제 오류가 한 번 났다</li>\n"
     out, said = htmldoc.apply_edits(crlf, {"old": old, "new": new})
@@ -359,9 +385,13 @@ def test_only_javascript_is_syntax_checked_and_modules_as_modules():
         '<script type="module">import {a} from "./a.js"; export const b = a;</script>'
         '<script type="text/template"><div>{{ name }}</div></script></body>'
     )
-    out, _ = htmldoc.apply_edits(page, {"old": '{"name": "a"}', "new": '{"name": "b",}'}, node=NODE)  # not JS: not checked
+    out, _ = htmldoc.apply_edits(
+        page, {"old": '{"name": "a"}', "new": '{"name": "b",}'}, node=NODE
+    )  # not JS: not checked
     assert '{"name": "b",}' in out
-    out, _ = htmldoc.apply_edits(page, {"old": "export const b = a;", "new": "export const b = a + 1;"}, node=NODE)
+    out, _ = htmldoc.apply_edits(
+        page, {"old": "export const b = a;", "new": "export const b = a + 1;"}, node=NODE
+    )
     assert "a + 1" in out
     with pytest.raises(htmldoc.EditError, match="문법 오류"):
         htmldoc.apply_edits(page, {"old": "export const b = a;", "new": "export const b = (a;"}, node=NODE)

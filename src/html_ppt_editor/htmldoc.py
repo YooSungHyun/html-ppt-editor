@@ -187,7 +187,9 @@ class Fragment:
 
 
 def _all_inline(nodes: list[Node], i: int) -> bool:
-    return all(nodes[c].tag in INLINE and nodes[c].closed and _all_inline(nodes, c) for c in nodes[i].children)
+    return all(
+        nodes[c].tag in INLINE and nodes[c].closed and _all_inline(nodes, c) for c in nodes[i].children
+    )
 
 
 def _has_text(nodes: list[Node], i: int) -> bool:
@@ -281,7 +283,17 @@ def unstamp(stamped: str) -> str:
 # ── writing an edited fragment back ──────────────────────────────────
 # What a person may put into a fragment by hand: formatting tags (no attributes), <br>, and any start tag that
 # was already in that fragment (kept byte for byte: a link, a styled span, a picture). Everything else becomes text.
-_FORMAT = {"b": "b", "strong": "strong", "i": "i", "em": "em", "u": "u", "s": "s", "strike": "s", "sub": "sub", "sup": "sup"}
+_FORMAT = {
+    "b": "b",
+    "strong": "strong",
+    "i": "i",
+    "em": "em",
+    "u": "u",
+    "s": "s",
+    "strike": "s",
+    "sub": "sub",
+    "sup": "sup",
+}
 _LINE_BREAKS = {"div", "p"}  # what contenteditable inserts for a new line: written as <br>
 FRAGMENT_MAX = 20000
 
@@ -436,7 +448,9 @@ def _own_line(src: str, start: int, end: int) -> tuple[int, int] | None:
 
 def _siblings(nodes: list[Node], i: int) -> list[int]:
     parent = nodes[i].parent
-    pool = nodes[parent].children if parent is not None else [j for j, n in enumerate(nodes) if n.parent is None]
+    pool = (
+        nodes[parent].children if parent is not None else [j for j, n in enumerate(nodes) if n.parent is None]
+    )
     return [j for j in pool if nodes[j].closed and nodes[j].tag not in ("script", "style")]
 
 
@@ -465,7 +479,9 @@ def apply_element(src: str, k: int, key: str, op: str) -> tuple[str, str, int | 
     at = sibs.index(e.node)
     other = at - 1 if op == "up" else at + 1
     if not 0 <= other < len(sibs):
-        raise DocError("더 옮길 자리가 없습니다 — 같은 묶음의 맨 " + ("앞" if op == "up" else "끝") + "입니다.")
+        raise DocError(
+            "더 옮길 자리가 없습니다 — 같은 묶음의 맨 " + ("앞" if op == "up" else "끝") + "입니다."
+        )
     a, b = sorted((nodes[e.node], nodes[sibs[other]]), key=lambda n: n.start)
     a_src, b_src = src[a.start : a.end], src[b.start : b.end]  # type: ignore[misc]
     new = src[: a.start] + b_src + src[a.end : b.start] + a_src + src[b.end :]  # type: ignore[misc]
@@ -564,7 +580,9 @@ def units(src: str, nodes: list[Node] | None = None) -> list[Unit]:
             groups.setdefault((n.parent, n.tag, _first_class(src[n.start : n.open_end])), []).append(i)
     best, best_score = None, 0.0
     # the size of what the body shows: scripts and styles inside it do not count
-    code = sum(n.end - n.start for n in nodes if n.tag in ("script", "style") and n.end and _in_body(nodes, n))  # type: ignore[operator]
+    code = sum(
+        n.end - n.start for n in nodes if n.tag in ("script", "style") and n.end and _in_body(nodes, n)
+    )  # type: ignore[operator]
     body = max((n.end - n.start for n in nodes if n.tag == "body" and n.end), default=len(src)) - code  # type: ignore[operator]
     for (_, tag, cls), members in groups.items():
         if len(members) < 2:
@@ -611,7 +629,9 @@ def outline(src: str) -> str:
     if found:
         sample = nodes[found[0].node]
         cls = _first_class(src[sample.start : sample.open_end])
-        lines.append(f"장 단위: <{sample.tag}{' class=' + cls if cls else ''}> {len(found)}개 — 사람이 'N번째 장'이라 하면 이 번호")
+        lines.append(
+            f"장 단위: <{sample.tag}{' class=' + cls if cls else ''}> {len(found)}개 — 사람이 'N번째 장'이라 하면 이 번호"
+        )
         for u in found:
             tag = src[nodes[u.node].start : nodes[u.node].open_end]
             ident = _ID.search(tag)
@@ -622,13 +642,23 @@ def outline(src: str) -> str:
             )
     else:
         body_i = next((i for i, n in enumerate(nodes) if n.tag == "body"), None)
-        top = [i for i, n in enumerate(nodes) if n.parent == body_i and n.closed and n.tag not in ("script", "style")]
+        top = [
+            i
+            for i, n in enumerate(nodes)
+            if n.parent == body_i and n.closed and n.tag not in ("script", "style")
+        ]
         lines.append(f"본문의 맨 위 요소 {len(top)}개:")
         for i in top[:60]:
             n = nodes[i]
-            lines.append(f"  <{n.tag}> {line_of(src, n.start)}-{line_of(src, n.end)}줄 {plain(src[n.start : n.end], 70)}")  # type: ignore[arg-type]
+            lines.append(
+                f"  <{n.tag}> {line_of(src, n.start)}-{line_of(src, n.end)}줄 {plain(src[n.start : n.end], 70)}"
+            )  # type: ignore[arg-type]
     text = "\n".join(lines)
-    return text if len(text) <= OUTLINE_MAX else text[:OUTLINE_MAX] + "\n…(개요가 길어 줄임 — html_read·html_search 로 보세요)"
+    return (
+        text
+        if len(text) <= OUTLINE_MAX
+        else text[:OUTLINE_MAX] + "\n…(개요가 길어 줄임 — html_read·html_search 로 보세요)"
+    )
 
 
 def pure_crlf(src: str) -> bool:
@@ -765,11 +795,29 @@ def structure_problems(src: str) -> Counter:
     tree = _Balance(src)
     found = Counter(f"</{t}> 가 여는 태그 없이" for t in tree.stray)
     found.update(f"<{t}> 가 닫히지 않음" for t in tree.unclosed)
-    found.update(f"<{tree.nodes[i].tag}> 가 닫히지 않음" for i in tree.stack if tree.nodes[i].tag not in _IMPLIED_OK)
+    found.update(
+        f"<{tree.nodes[i].tag}> 가 닫히지 않음" for i in tree.stack if tree.nodes[i].tag not in _IMPLIED_OK
+    )
     return found
 
 
-_IMPLIED_OK = {"html", "head", "body", "p", "li", "dt", "dd", "tr", "td", "th", "option", "thead", "tbody", "tfoot", "colgroup"}
+_IMPLIED_OK = {
+    "html",
+    "head",
+    "body",
+    "p",
+    "li",
+    "dt",
+    "dd",
+    "tr",
+    "td",
+    "th",
+    "option",
+    "thead",
+    "tbody",
+    "tfoot",
+    "colgroup",
+}
 
 
 def apply_edits(src: str, edits, node: str | None = None) -> tuple[str, list[str]]:
@@ -786,10 +834,14 @@ def apply_edits(src: str, edits, node: str | None = None) -> tuple[str, list[str
     said = []
     for k, e in enumerate(edits, start=1):
         if not isinstance(e, dict) or not isinstance(e.get("old"), str) or not isinstance(e.get("new"), str):
-            raise EditError(f"받지 않았습니다 — {k}번째 고치기에 old·new 글자열이 없습니다. 아무것도 바꾸지 않았습니다.")
+            raise EditError(
+                f"받지 않았습니다 — {k}번째 고치기에 old·new 글자열이 없습니다. 아무것도 바꾸지 않았습니다."
+            )
         old, new, every = e["old"], e["new"], bool(e.get("all"))
         if not old:
-            raise EditError(f"받지 않았습니다 — {k}번째 고치기의 old 가 비어 있습니다. 아무것도 바꾸지 않았습니다.")
+            raise EditError(
+                f"받지 않았습니다 — {k}번째 고치기의 old 가 비어 있습니다. 아무것도 바꾸지 않았습니다."
+            )
         count = view.count(old)
         if count == 0:
             raise EditError(
@@ -804,7 +856,9 @@ def apply_edits(src: str, edits, node: str | None = None) -> tuple[str, list[str
         line = line_of(view, view.index(old))
         view = view.replace(old, new) if every else view.replace(old, new, 1)
         where = f"{line}줄" + (f" 외 {count - 1}곳" if count > 1 else "")
-        said.append(f"{where}: '{_short(old)}' → '{_short(new)}'" if new else f"{where}: '{_short(old)}' 지움")
+        said.append(
+            f"{where}: '{_short(old)}' → '{_short(new)}'" if new else f"{where}: '{_short(old)}' 지움"
+        )
     out = unfold(view, folded)
     if out == src:
         return original, []
@@ -823,7 +877,9 @@ def apply_edits(src: str, edits, node: str | None = None) -> tuple[str, list[str
             + ". 아무것도 바꾸지 않았습니다. 괄호와 따옴표가 맞게 다시 고치세요."
         )
     if not checked:
-        said.append("⚠ 바뀐 스크립트의 문법은 확인하지 못했습니다(서버에 node 가 없습니다) — html_check 로 화면의 오류를 확인하세요.")
+        said.append(
+            "⚠ 바뀐 스크립트의 문법은 확인하지 못했습니다(서버에 node 가 없습니다) — html_check 로 화면의 오류를 확인하세요."
+        )
     if crlf:
         out = out.replace("\r\n", "\n").replace("\n", "\r\n")
     return out, said
