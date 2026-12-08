@@ -21,11 +21,11 @@
   var live = null; // Claude's reply as it arrives
   var working = null;
   var running = S.status === "running";
-  var frameV = S.v;
+  var frameV = S.v; // the version the preview has drawn (its ready message says which)
+  var latestV = S.v; // the version the server has now, as last heard from it
   var view = null;
   var viewTimer = null;
   var typing = false; // a piece of text is open for typing in the preview: a redraw waits
-  var waitingV = null;
 
   // ── talking to the server ─────────────────────────────────────────
   function post(path, body, isForm) {
@@ -183,19 +183,25 @@
   // ── the preview frame ─────────────────────────────────────────────
   function showVersion(v, can) {
     if (can) setCan(can);
-    if (v == null || v === frameV) return;
-    if (typing) {
-      waitingV = v; // drawn when the typing ends
-      return;
-    }
-    frameV = v;
+    if (v == null) return;
+    latestV = v;
+    if (v !== frameV && !typing) redraw(false); // while typing, it is drawn when the typing ends
+  }
+  function setLabel(v, bump) {
     var label = $("[data-ver]");
     label.textContent = "판 " + v;
+    if (!bump) return;
     label.classList.remove("bump");
     void label.offsetWidth;
     label.classList.add("bump");
+  }
+  function redraw(again) {
+    // the preview always loads the server's current version; draw it, and let the frame's ready message confirm
+    frameV = latestV;
+    setLabel(latestV, true);
+    var v = latestV;
     saveView().finally(function () {
-      frame.src = S.frame + "?v=" + v;
+      frame.src = S.frame + "?v=" + v + (again ? "&r=" + Date.now() : "");
     });
   }
   function saveView() {
@@ -214,6 +220,10 @@
     var m = ev.data;
     if (!m || m.hpe !== 1) return;
     if (m.kind === "ready") {
+      if (typeof m.v === "number" && m.v !== frameV) {
+        frameV = m.v; // what is really on screen
+        setLabel(m.v, false);
+      }
       toFrame({ kind: "mode", on: editBox.checked });
       if (reselect != null) {
         toFrame({ kind: "select", k: reselect, reveal: true });
@@ -225,18 +235,13 @@
       setOpsBusy(false);
     } else if (m.kind === "editing") {
       typing = !!m.on;
-      if (!typing && waitingV != null) {
-        var v = waitingV;
-        waitingV = null;
-        showVersion(v);
-      }
+      if (!typing && latestV !== frameV) redraw(false);
     } else if (m.kind === "patch") {
-      typing = false;
-      waitingV = null; // the saved text makes a newer version, which is drawn when it comes
+      typing = false; // the saved text makes a newer version, which is drawn when it comes
       if (typeof m.n !== "number" || typeof m.old !== "string" || typeof m.new !== "string") return;
       post("/patch", { n: m.n, old: m.old, new: m.new })
-        .then(function (d) { if (!d.changed) reload(); })
-        .catch(function (err) { flash(err.message); reload(); });
+        .then(function (d) { if (!d.changed) redraw(true); })
+        .catch(function (err) { flash(err.message); redraw(true); });
     } else if (m.kind === "report") {
       post("/report", { v: m.v, errors: (m.errors || []).slice(0, 20), failed: (m.failed || []).slice(0, 20) }).catch(function () {});
     } else if (m.kind === "where") {
@@ -245,9 +250,6 @@
       viewTimer = setTimeout(saveView, 1500);
     }
   });
-  function reload() {
-    saveView().finally(function () { frame.src = S.frame + "?v=" + frameV + "&r=" + Date.now(); });
-  }
   editBox.addEventListener("change", function () {
     toFrame({ kind: "mode", on: editBox.checked });
     $(".stage").classList.toggle("editing", editBox.checked);

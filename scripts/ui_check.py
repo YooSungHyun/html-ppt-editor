@@ -326,6 +326,48 @@ def main() -> int:
                 "D: and both changes are in the document",
                 "다음 호는 11월 1일에 나옵니다. 꼭 보세요" in src and "근거 자료" in src,
             )
+
+            # the same text changed elsewhere while typing: saving is refused, and the page then shows (and undoes to)
+            # the versions the server really has
+            def server_v() -> int:
+                return page.evaluate(
+                    "async (doc) => (await (await fetch(`/docs/${doc}/state`)).json()).v", doc_id
+                )
+
+            frame = page.locator("iframe[data-frame]").content_frame
+            frame.locator("p", has_text="자료: 지어낸 통계").dblclick()
+            expect(frame.locator(".hpe-editing")).to_be_visible()
+            page.keyboard.press("Control+End")
+            page.keyboard.type(" X")
+            src = page.evaluate("async (doc) => (await fetch(`/docs/${doc}/download`)).text()", doc_id)
+            texts = [src[f.inner : f.inner_end] for f in htmldoc.fragments(src)]
+            n = texts.index("자료: 지어낸 통계")
+            page.evaluate(
+                "async ([doc, n]) => fetch(`/docs/${doc}/patch`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({n, old: '자료: 지어낸 통계', new: '자료: 지어낸 통계 (다른 탭)'})})",
+                [doc_id, n],
+            )
+            page.wait_for_timeout(1000)
+            page.keyboard.press("Enter")  # refused: the text changed under it
+            expect(page.locator(".ev.error").last).to_contain_text(
+                "그 사이 문서가 바뀌었습니다", timeout=10000
+            )
+            page.wait_for_timeout(1500)
+            frame = page.locator("iframe[data-frame]").content_frame
+            shown = page.locator("[data-ver]").inner_text()
+            check(
+                "D: after a refused save the label is the server's version",
+                shown == f"판 {server_v()}" and frame.locator("p", has_text="(다른 탭)").count() == 1,
+                f"{shown} vs {server_v()}",
+            )
+            page.click("[data-undo]")
+            page.wait_for_timeout(2500)
+            frame = page.locator("iframe[data-frame]").content_frame
+            check(
+                "D: and an undo then redraws what the server has",
+                frame.locator("p", has_text="(다른 탭)").count() == 0
+                and page.locator("[data-ver]").inner_text() == f"판 {server_v()}",
+                page.locator("[data-ver]").inner_text(),
+            )
             check("D: no script errors on the editor page", not page_errors, "; ".join(page_errors))
 
             # ── E ─────────────────────────────────────────────────────
