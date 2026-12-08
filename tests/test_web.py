@@ -1,0 +1,321 @@
+import io
+import time
+import zipfile
+from pathlib import Path
+
+import pytest
+from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
+from fastapi.testclient import TestClient
+
+from html_ppt_editor import htmldoc
+from html_ppt_editor.web import create_app
+
+FIX = Path(__file__).parent / "fixtures"
+CARD = (FIX / "cardnews.html").read_bytes()
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+ORIGIN = {"Origin": "http://testserver"}
+
+
+class OneReply:
+    """Stands in for the Claude SDK client: answers one line, no edits."""
+
+    def __init__(self, options, tools):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def query(self, prompt):
+        self.prompt = prompt
+
+    async def interrupt(self):
+        pass
+
+    async def receive_response(self):
+        yield AssistantMessage([TextBlock("카드는 5장입니다.")], "claude-sonnet-5-5")
+        yield ResultMessage("success", 1, 1, False, 1, "sess-w", total_cost_usd=0.01)
+
+
+@pytest.fixture
+def client(tmp_path):
+    app = create_app(tmp_path, client_factory=OneReply, node=None)
+    with TestClient(app) as c:
+        yield c
+
+
+def _upload(client, name="cardnews.html", data=CARD, mime="text/html"):
+    r = client.post(
+        "/docs", files={"file": (name, data, mime)}, headers={**ORIGIN, "Accept": "application/json"}
+    )
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+def _frag(src: str, text: str) -> int:
+    return next(i for i, f in enumerate(htmldoc.fragments(src)) if src[f.inner : f.inner_end] == text)
+
+
+def test_pages_and_state(client):
+    assert "HTML 파일을 여기에 끌어다 놓거나" in client.get("/").text
+    r = client.post(
+        "/docs", files={"file": ("cardnews.html", CARD, "text/html")}, headers=ORIGIN, follow_redirects=False
+    )
+    assert r.status_code == 303
+    doc = r.headers["location"].rsplit("/", 1)[1]
+    page = client.get(f"/docs/{doc}").text
+    assert f'src="/docs/{doc}/view/cardnews.html?v=0"' in page and 'sandbox="allow-scripts' in page
+    state = client.get(f"/docs/{doc}/state").json()
+    assert state["missing"] == ["img/night.jpg"] and state["v"] == 0 and state["encoding"] == "UTF-8"
+    assert doc in client.get("/").text
+
+
+def test_the_frame_is_sandboxed_and_stamped(client):
+    doc = _upload(client)
+    r = client.get(f"/docs/{doc}/view/cardnews.html")
+    assert r.status_code == 200 and r.headers["content-security-policy"].startswith("sandbox allow-scripts")
+    assert 'data-hpe-t="0"' in r.text and "window.__HPE__=" in r.text and "__HPE_ERRORS__" in r.text
+    assert r.text.index("__HPE_ERRORS__") < r.text.index(
+        "<title>"
+    )  # the hook runs before the page's own scripts
+    assert client.get(f"/docs/{doc}/view/other.html").status_code == 404
+
+
+def test_hand_edit_undo_redo_and_download_bytes(client):
+    doc = _upload(client)
+    src = CARD.decode()
+    n = _frag(src, "석 달 연속<br>늘었습니다")
+    r = client.post(
+        f"/docs/{doc}/patch",
+        json={"n": n, "old": "석 달 연속<br>늘었습니다", "new": "석 달 연속<br>올랐습니다"},
+        headers=ORIGIN,
+    )
+    assert r.json() == {"changed": True, "v": 1}
+    edited = CARD.replace("석 달 연속<br>늘었습니다".encode(), "석 달 연속<br>올랐습니다".encode())
+    got = client.get(f"/docs/{doc}/download")
+    assert got.content == edited and "filename*=UTF-8''cardnews.html" in got.headers["content-disposition"]
+    kinds = [e["type"] for e in client.get(f"/docs/{doc}/events?once=1").json()["events"]]
+    assert kinds == ["edit", "version"]
+    stale = client.post(
+        f"/docs/{doc}/patch", json={"n": n, "old": "석 달 연속<br>늘었습니다", "new": "x"}, headers=ORIGIN
+    )
+    assert stale.status_code == 409
+    assert client.post(f"/docs/{doc}/undo", headers=ORIGIN).json()["v"] == 0
+    assert client.get(f"/docs/{doc}/download").content == CARD
+    assert client.post(f"/docs/{doc}/redo", headers=ORIGIN).json()["v"] == 1
+    assert client.get(f"/docs/{doc}/download").content == edited
+    assert client.get(f"/docs/{doc}/download?v=0").content == CARD  # any version can be taken
+
+
+def test_requests_from_elsewhere_are_refused_and_a_tunnel_host_is_fine(tmp_path):
+    app = create_app(tmp_path, client_factory=OneReply, node=None)
+    with TestClient(app, base_url="http://localhost:9000") as c:
+        doc = c.post(
+            "/docs",
+            files={"file": ("a.html", CARD, "text/html")},
+            headers={"Origin": "http://localhost:9000", "Accept": "application/json"},
+        ).json()["id"]
+        for headers in (
+            {"Origin": "null"},
+            {},
+            {"Origin": "http://evil.example"},
+            {"Origin": "http://localhost:8000"},
+        ):
+            assert c.post(f"/docs/{doc}/undo", headers=headers).status_code == 403
+        assert (
+            c.post(f"/docs/{doc}/undo", headers={"Sec-Fetch-Site": "same-origin"}).status_code == 400
+        )  # allowed; nothing to undo
+        assert c.post(f"/docs/{doc}/undo", headers={"Origin": "http://localhost:9000"}).status_code == 400
+
+
+def test_bad_uploads_say_why(client):
+    r = client.post("/docs", files={"file": ("notes.txt", b"hello", "text/plain")}, headers=ORIGIN)
+    assert r.status_code == 400 and "올릴 수 있습니다" in r.text
+    r = client.post(
+        "/docs",
+        files={"file": ("empty.html", b"", "text/html")},
+        headers={**ORIGIN, "Accept": "application/json"},
+    )
+    assert r.status_code == 400 and r.json()["error"] == "빈 파일입니다."
+
+
+def _zip(entries):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name, data in entries.items():
+            z.writestr(name, data)
+    return out.getvalue()
+
+
+def test_zip_assets_are_served_sandboxed_and_come_back_in_the_zip(client):
+    page = b'<html><body><h1>t</h1><img src="img/a.png" alt="a"><img src="../shared/logo.png"></body></html>'
+    data = _zip(
+        {"deck/index.html": page, "deck/img/a.png": PNG, "shared/logo.png": PNG + b"L", "notes.md": b"x"}
+    )
+    doc = _upload(client, "deck.zip", data, "application/zip")
+    assert client.get(f"/docs/{doc}/state").json()["missing"] == []
+    r = client.get(f"/docs/{doc}/view/deck/img/a.png")
+    assert r.status_code == 200 and r.content == PNG and r.headers["content-type"] == "image/png"
+    assert r.headers["content-security-policy"].startswith("sandbox")
+    assert client.get(f"/docs/{doc}/view/shared/logo.png").content == PNG + b"L"
+    for bad in ("../meta.json", "deck/../../meta.json", "..%2Fmeta.json", "deck/img/none.png"):
+        assert client.get(f"/docs/{doc}/view/{bad}").status_code == 404
+    got = zipfile.ZipFile(io.BytesIO(client.get(f"/docs/{doc}/download").content))
+    assert sorted(got.namelist()) == ["deck/img/a.png", "deck/index.html", "notes.md", "shared/logo.png"]
+    assert got.read("deck/index.html") == page
+
+
+def test_picture_swap_in_a_single_html_and_in_a_zip(client):
+    doc = _upload(client)
+    src = CARD.decode()
+    k, e = next(
+        (k, e)
+        for k, e in enumerate(htmldoc.elements(src))
+        if e.tag == "img" and "night.jpg" in src[e.start : e.end]
+    )
+    r = client.post(
+        f"/docs/{doc}/image",
+        data={"k": str(k), "key": e.key},
+        files={"file": ("p.png", PNG, "image/png")},
+        headers=ORIGIN,
+    )
+    assert r.status_code == 200, r.text
+    out = client.get(f"/docs/{doc}/download").content.decode()
+    assert 'class="photo" src="data:image/png;base64,iVBOR' in out and "img/night.jpg" not in out
+    k, e = next(
+        (k, e)
+        for k, e in enumerate(htmldoc.elements(out))
+        if e.tag == "img" and 'class="photo"' in out[e.start : e.end]
+    )
+    bad = client.post(
+        f"/docs/{doc}/image",
+        data={"k": str(k), "key": e.key},
+        files={"file": ("p.txt", b"text", "text/plain")},
+        headers=ORIGIN,
+    )
+    assert (
+        bad.status_code == 400 and "PNG" in bad.json()["error"]
+    )  # the element is current: refused for being no picture
+
+    page = b'<html><body><img src="img/a.png" alt="a"></body></html>'
+    zdoc = _upload(client, "deck.zip", _zip({"index.html": page, "img/a.png": PNG}), "application/zip")
+    e = htmldoc.elements(page.decode())[0]
+    assert (
+        client.post(
+            f"/docs/{zdoc}/image",
+            data={"k": "0", "key": e.key},
+            files={"file": ("p.png", PNG + b"2", "image/png")},
+            headers=ORIGIN,
+        ).status_code
+        == 200
+    )
+    got = zipfile.ZipFile(io.BytesIO(client.get(f"/docs/{zdoc}/download").content))
+    new = next(n for n in got.namelist() if n.startswith("img/up-"))
+    assert got.read(new) == PNG + b"2" and f'src="{new}"'.encode() in got.read("index.html")
+    assert client.get(f"/docs/{zdoc}/view/{new}").content == PNG + b"2"
+
+
+def test_element_ops_return_the_element_to_keep_selected(client):
+    doc = _upload(client, "slides.html", (FIX / "slides.html").read_bytes())
+    src = (FIX / "slides.html").read_text(encoding="utf-8")
+    k, e = next(
+        (k, e)
+        for k, e in enumerate(htmldoc.elements(src))
+        if e.tag == "section" and 'id="s3"' in src[e.start : e.end]
+    )
+    r = client.post(f"/docs/{doc}/element", json={"k": k, "key": e.key, "op": "up"}, headers=ORIGIN).json()
+    assert r["v"] == 1 and r["select"] is not None
+    now = client.get(f"/docs/{doc}/download").content.decode()
+    assert now.index('id="s3"') < now.index('id="s2"')
+    assert (
+        client.post(
+            f"/docs/{doc}/element", json={"k": k, "key": e.key, "op": "up"}, headers=ORIGIN
+        ).status_code
+        == 409
+    )  # stale
+    assert (
+        client.post(
+            f"/docs/{doc}/element", json={"k": k, "key": e.key, "op": "explode"}, headers=ORIGIN
+        ).status_code
+        == 400
+    )
+
+
+def test_two_documents_do_not_mix(client):
+    a, b = _upload(client), _upload(client, "slides.html", (FIX / "slides.html").read_bytes())
+    n = _frag(CARD.decode(), "읽어 주셔서<br>고맙습니다")
+    client.post(
+        f"/docs/{a}/patch", json={"n": n, "old": "읽어 주셔서<br>고맙습니다", "new": "끝"}, headers=ORIGIN
+    )
+    assert client.get(f"/docs/{b}/state").json()["v"] == 0
+    assert client.get(f"/docs/{b}/events?once=1").json()["events"] == []
+    assert client.get(f"/docs/{b}/download").content == (FIX / "slides.html").read_bytes()
+
+
+def test_undo_while_claude_runs_is_refused(client):
+    doc = _upload(client)
+    store = client.app.state.store
+    n = _frag(CARD.decode(), "읽어 주셔서<br>고맙습니다")
+    client.post(
+        f"/docs/{doc}/patch", json={"n": n, "old": "읽어 주셔서<br>고맙습니다", "new": "끝"}, headers=ORIGIN
+    )
+    store.patch(doc, status="running")
+    r = client.post(f"/docs/{doc}/undo", headers=ORIGIN)
+    assert r.status_code == 409 and "고치는 중" in r.json()["error"]
+    assert client.post(f"/docs/{doc}/delete", headers=ORIGIN).status_code == 409
+
+
+def test_report_keeps_only_the_current_versions_check_and_the_view(client):
+    doc = _upload(client)
+    client.post(f"/docs/{doc}/report", json={"v": 5, "errors": ["old"]}, headers=ORIGIN)
+    assert client.app.state.store.get(doc)["check"] is None
+    client.post(
+        f"/docs/{doc}/report",
+        json={
+            "v": 0,
+            "errors": ["TypeError: x"],
+            "failed": ["img/night.jpg"],
+            "view": {"scroll": {"y": 300}, "storage": {"mode": "swipe"}},
+        },
+        headers=ORIGIN,
+    )
+    meta = client.app.state.store.get(doc)
+    assert meta["check"] == {"v": 0, "errors": ["TypeError: x"], "failed": ["img/night.jpg"]}
+    assert (
+        '"mode": "swipe"' in client.get(f"/docs/{doc}/view/cardnews.html").text
+    )  # the next redraw starts from it
+
+
+def test_send_runs_a_turn_and_its_events_arrive(client):
+    doc = _upload(client)
+    r = client.post(
+        f"/docs/{doc}/send", json={"text": "몇 장이야?", "model": "claude-haiku-5-5"}, headers=ORIGIN
+    )
+    assert r.status_code == 200 and r.json()["event"]["type"] == "user"
+    for _ in range(100):
+        events = client.get(f"/docs/{doc}/events?once=1").json()["events"]
+        if events and events[-1]["type"] == "done":
+            break
+        time.sleep(0.05)
+    assert [e["type"] for e in events] == ["user", "text", "done"]
+    assert (
+        events[1]["text"] == "카드는 5장입니다."
+        and client.get(f"/docs/{doc}/state").json()["model"] == "claude-haiku-5-5"
+    )
+    assert client.post(f"/docs/{doc}/send", json={"text": ""}, headers=ORIGIN).status_code == 400
+    client.app.state.store.patch(doc, status="running")
+    assert client.post(f"/docs/{doc}/send", json={"text": "또"}, headers=ORIGIN).status_code == 409
+
+
+def test_a_hostile_file_name_is_escaped(client):
+    doc = _upload(client, "</script><script>alert(1)</script>.html")
+    page = client.get(f"/docs/{doc}").text
+    assert "<script>alert(1)</script>" not in page
+
+
+def test_delete(client):
+    doc = _upload(client)
+    assert client.post(f"/docs/{doc}/delete", headers=ORIGIN).json() == {"deleted": doc}
+    assert client.get(f"/docs/{doc}/state").status_code == 404

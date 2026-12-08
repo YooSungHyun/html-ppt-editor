@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}{{ s.name }} — HTML 고치기{% endblock %}
+{% block body_class %}editor{% endblock %}
+{% block content %}
+<header class="bar">
+  <a class="home-link" href="/" title="문서 목록">목록</a>
+  <h1 class="doc-name" title="{{ s.main }}">{{ s.name }}</h1>
+  <span class="ver" data-ver>판 {{ s.v }}</span>
+  <span class="status" data-status hidden></span>
+  <div class="bar-actions">
+    <button class="small" data-undo title="한 걸음 되돌리기 — Claude 의 요청 하나, 손으로 고친 것 하나가 한 걸음입니다">되돌리기</button>
+    <button class="small" data-redo>다시 하기</button>
+    <label class="switch" title="미리보기에서 요소를 골라 옮기거나 지우고, 글을 두 번 눌러 직접 고칩니다">
+      <input type="checkbox" data-edit-mode> <span>손으로 고치기</span>
+    </label>
+    <a class="button small primary" data-download href="/docs/{{ s.id }}/download">내려받기</a>
+  </div>
+</header>
+
+<div class="work">
+  <section class="stage" aria-label="미리보기">
+    <p class="notice warn" data-missing hidden></p>
+    <iframe class="frame" title="미리보기: {{ s.name }}" sandbox="allow-scripts allow-popups allow-modals" src="{{ s.frame }}?v={{ s.v }}" data-frame></iframe>
+  </section>
+
+  <aside class="side" aria-label="Claude 와 대화">
+    <div class="log" data-log aria-live="polite">
+      <p class="hint" data-hint>무엇을 고칠지 말로 적어 보내세요. 예: "3번째 장 제목을 더 짧게", "모든 장의 배경을 남색으로". 미리보기에서 요소를 골라 두면 "이거"로 가리킬 수 있습니다.</p>
+    </div>
+
+    <div class="picked" data-picked hidden>
+      <div class="picked-what"><span class="picked-label">고른 요소</span> <b data-picked-tag></b> <span data-picked-text></span></div>
+      <div class="picked-ops">
+        <button class="small" data-op="up">위로</button>
+        <button class="small" data-op="down">아래로</button>
+        <button class="small" data-op="dup">복제</button>
+        <button class="small" data-op="del">삭제</button>
+        <button class="small" data-op="image" hidden>그림 바꾸기</button>
+        <button class="small quiet" data-op="clear" title="고르지 않은 상태로">고르기 취소</button>
+      </div>
+      <p class="picked-note">보내는 요청에 이 요소가 함께 실립니다.</p>
+      <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" data-image-file hidden>
+    </div>
+
+    <form class="ask" data-ask>
+      <label class="sr" for="ask-text">Claude 에게 보낼 요청</label>
+      <textarea id="ask-text" name="text" rows="3" maxlength="8000" placeholder="어떻게 고칠지 적어 주세요 (Enter 보내기, Shift+Enter 줄바꿈)" required></textarea>
+      <div class="ask-row">
+        <select name="model" aria-label="모델" data-model>
+          {% for m in s.models %}<option value="{{ m }}"{{ ' selected' if m == s.model }}>{{ m }}</option>{% endfor %}
+        </select>
+        <span class="cost" data-cost title="이 문서에 쓴 Claude 비용">${{ '%.2f'|format(s.cost_usd) }}</span>
+        <button type="button" class="danger" data-stop hidden>멈추기</button>
+        <button type="submit" class="primary" data-send>보내기</button>
+      </div>
+    </form>
+  </aside>
+</div>
+<script id="boot" type="application/json">{{ s|tojson }}</script>
+<script id="history" type="application/json">{{ events|tojson }}</script>
+<script src="/static/app.js"></script>
+{% endblock %}

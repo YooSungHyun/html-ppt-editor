@@ -64,8 +64,12 @@ def main() -> int:
     if args.continue_in:  # step 4, in its own process
         data, doc = args.continue_in
         store = Store(Path(data))
-        result = asyncio.run(turn(Agent(store, Bus()), store, doc, "처음에 바꾸기 전의 그 제목 문구로 되돌려줘.", args.model))
-        result["title_now"] = next(line.strip() for line in store.current(doc).split("\n") if "석 달 연속" in line)
+        result = asyncio.run(
+            turn(Agent(store, Bus()), store, doc, "처음에 바꾸기 전의 그 제목 문구로 되돌려줘.", args.model)
+        )
+        result["title_now"] = next(
+            line.strip() for line in store.current(doc).split("\n") if "석 달 연속" in line
+        )
         print(json.dumps(result, ensure_ascii=False))
         return 0
 
@@ -75,23 +79,40 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as data:
         store = Store(Path(data))
         doc = store.create(
-            name="cardnews.html", kind="html", main="cardnews.html", encoding="utf-8", bom=False, text=original, original=original.encode()
+            name="cardnews.html",
+            kind="html",
+            main="cardnews.html",
+            encoding="utf-8",
+            bom=False,
+            text=original,
+            original=original.encode(),
         )["id"]
         agent = Agent(store, Bus())
 
         async def first_three():
             out = []
-            out.append(await turn(agent, store, doc, "3번째 장 제목의 '늘었습니다'를 '올랐습니다'로 바꿔줘.", args.model))
+            out.append(
+                await turn(
+                    agent, store, doc, "3번째 장 제목의 '늘었습니다'를 '올랐습니다'로 바꿔줘.", args.model
+                )
+            )
             after1 = store.current(doc)
             out.append(await turn(agent, store, doc, "방금 바꾼 제목을 한 줄로 더 짧게 줄여줘.", args.model))
             after2 = store.current(doc)
-            out.append(await turn(agent, store, doc, "카드는 모두 몇 장이야? 고치지 말고 답만 해줘.", args.model))
+            out.append(
+                await turn(agent, store, doc, "카드는 모두 몇 장이야? 고치지 말고 답만 해줘.", args.model)
+            )
             return out, after1, after2
 
         results, after1, after2 = asyncio.run(first_three())
         checks.append(("1: only the title line changed", changed_lines(original, after1) == [title_line]))
         checks.append(("1: it says 올랐습니다", "올랐습니다" in after1.split("\n")[title_line - 1]))
-        checks.append(("2: still only the title line differs from the original", changed_lines(original, after2) == [title_line]))
+        checks.append(
+            (
+                "2: still only the title line differs from the original",
+                changed_lines(original, after2) == [title_line],
+            )
+        )
         checks.append(("2: the title changed again", after2 != after1))
         checks.append(("3: no new version for a question", results[2]["version"] == results[1]["version"]))
         checks.append(("3: the answer says 5", "5" in results[2]["reply"]))
@@ -101,10 +122,19 @@ def main() -> int:
         )  # fmt: skip
         if done.returncode != 0:
             print(done.stderr[-2000:], file=sys.stderr)
-        fourth = json.loads(done.stdout.strip().splitlines()[-1]) if done.stdout.strip() else {"errors": ["no output"]}
+        fourth = (
+            json.loads(done.stdout.strip().splitlines()[-1])
+            if done.stdout.strip()
+            else {"errors": ["no output"]}
+        )
         results.append(fourth)
         checks.append(("4: after a restart the original title is back", fourth.get("title_now") == TITLE))
-        checks.append(("4: and only that line differs (= the original)", changed_lines(original, store.current(doc)) == []))
+        checks.append(
+            (
+                "4: and only that line differs (= the original)",
+                changed_lines(original, store.current(doc)) == [],
+            )
+        )
         checks.append(("no turn failed", all(not r.get("errors") for r in results)))
 
     report = {"model": args.model, "turns": results, "checks": [{"check": c, "ok": ok} for c, ok in checks]}

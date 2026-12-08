@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block body_class %}home{% endblock %}
+{% block content %}
+<main class="home-main">
+  <header class="home-head">
+    <h1>HTML 고치기</h1>
+    <p>카드뉴스나 HTML 슬라이드 파일을 올리면, 미리보기를 보면서 Claude 에게 말로 고치게 하거나 글을 직접 고칠 수 있습니다. 다 고친 파일은 올린 모양 그대로 내려받습니다.</p>
+  </header>
+
+  <form class="drop" method="post" action="/docs" enctype="multipart/form-data" data-drop>
+    <input type="file" name="file" id="file" accept=".html,.htm,.zip,text/html,application/zip" required>
+    <label for="file">
+      <strong>HTML 파일을 여기에 끌어다 놓거나 눌러서 고르세요</strong>
+      <span>.html 한 파일, 또는 그림·스타일 파일까지 담은 .zip</span>
+    </label>
+    <button type="submit" class="primary">올리기</button>
+  </form>
+  {% if error %}<p class="notice bad" role="alert">{{ error }}</p>{% endif %}
+
+  <section class="docs" aria-labelledby="docs-title">
+    <h2 id="docs-title">올린 문서</h2>
+    {% if docs %}
+    <table>
+      <thead><tr><th>파일</th><th>올린 때</th><th>마지막으로 고친 때</th><th class="num">판</th><th class="num">요청</th><th class="num">비용</th><th></th></tr></thead>
+      <tbody>
+      {% for d in docs %}
+        <tr>
+          <td><a href="/docs/{{ d.id }}">{{ d.name }}</a>{% if d.kind == 'zip' %} <span class="tag">zip</span>{% endif %}{% if d.status == 'running' %} <span class="tag live">고치는 중</span>{% endif %}</td>
+          <td class="when">{{ d.created_at[:16]|replace('T', ' ') }}</td>
+          <td class="when">{{ d.updated_at[:16]|replace('T', ' ') }}</td>
+          <td class="num">{{ d.hist[d.head].n }}</td>
+          <td class="num">{{ d.turn }}</td>
+          <td class="num">${{ '%.2f'|format(d.cost_usd or 0) }}</td>
+          <td class="row-actions"><a class="button small" href="/docs/{{ d.id }}/download">내려받기</a><button class="small quiet" data-delete="{{ d.id }}" data-name="{{ d.name }}">지우기</button></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty">아직 올린 문서가 없습니다. 위에서 HTML 파일을 하나 올려 보세요.</p>
+    {% endif %}
+  </section>
+</main>
+<script src="/static/home.js"></script>
+{% endblock %}
