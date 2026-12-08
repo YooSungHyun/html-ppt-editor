@@ -316,6 +316,15 @@ def create_app(
                 "v": body["v"],
                 "errors": [str(e)[:200] for e in (body.get("errors") or [])[:REPORT_MAX]],
                 "failed": [str(e)[:300] for e in (body.get("failed") or [])[:REPORT_MAX]],
+                "overflow": [
+                    {
+                        k: int(o[k])
+                        for k in ("n", "x", "y")
+                        if isinstance(o.get(k), int) and 0 <= o[k] < 100000
+                    }
+                    for o in (body.get("overflow") or [])[:60]
+                    if isinstance(o, dict) and isinstance(o.get("n"), int) and 0 < o["n"] < 100000
+                ],
             }
         view_state = body.get("view")
         if isinstance(view_state, dict) and len(json.dumps(view_state)) < 200_000:

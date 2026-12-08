@@ -171,6 +171,14 @@
     showVersion(st.v, st.can);
     showMissing(st.missing || []);
   }
+  function showOverflow(list) {
+    var box = $("[data-overflow]");
+    var parts = list
+      .filter(function (o) { return o && typeof o.n === "number"; })
+      .map(function (o) { return o.n + "번째 장(" + (o.y ? "아래로 " + o.y + "px" : "") + (o.y && o.x ? ", " : "") + (o.x ? "옆으로 " + o.x + "px" : "") + ")"; });
+    box.hidden = !parts.length;
+    box.textContent = parts.length ? "내용이 넘친 장: " + parts.join(", ") + " — Claude 에게 줄여 달라고 하거나 글을 직접 줄여 보세요." : "";
+  }
   function showMissing(list) {
     var box = $("[data-missing]");
     if (!list.length) { box.hidden = true; return; }
@@ -243,7 +251,9 @@
         .then(function (d) { if (!d.changed) redraw(true); })
         .catch(function (err) { flash(err.message); redraw(true); });
     } else if (m.kind === "report") {
-      post("/report", { v: m.v, errors: (m.errors || []).slice(0, 20), failed: (m.failed || []).slice(0, 20) }).catch(function () {});
+      var over = Array.isArray(m.overflow) ? m.overflow.slice(0, 60) : [];
+      showOverflow(over);
+      post("/report", { v: m.v, errors: (m.errors || []).slice(0, 20), failed: (m.failed || []).slice(0, 20), overflow: over }).catch(function () {});
     } else if (m.kind === "where") {
       view = { scroll: m.scroll || {}, storage: m.storage || null };
       clearTimeout(viewTimer);

@@ -337,11 +337,23 @@
   function report() {
     clearTimeout(reported);
     reported = setTimeout(function () {
-      say("report", { errors: window.__HPE_ERRORS__ || [], failed: window.__HPE_FAILED__ || [] });
+      say("report", { errors: window.__HPE_ERRORS__ || [], failed: window.__HPE_FAILED__ || [], overflow: overflow() });
       tellWhere();
     }, 300);
   }
   window.__HPE_TELL__ = report;
+  function overflow() {
+    // a slide or card whose content is bigger than its box (clipped, or spilling over the next one)
+    var found = [];
+    (S.units || []).forEach(function (k, i) {
+      var el = document.querySelector('[data-hpe-e="' + k + '"]');
+      if (!el || !el.clientHeight) return;
+      var y = el.scrollHeight - el.clientHeight;
+      var x = el.scrollWidth - el.clientWidth;
+      if (y > 2 || x > 4) found.push({ n: i + 1, y: y > 2 ? y : 0, x: x > 4 ? x : 0 });
+    });
+    return found;
+  }
 
   // ── the page talks to us ───────────────────────────────────────────
   addEventListener("message", function (ev) {
@@ -368,6 +380,7 @@
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { requestAnimationFrame(restore); });
     say("ready", {});
     setTimeout(report, 900);
+    setTimeout(report, 2500);
   }
   if (document.readyState === "complete") ready();
   else addEventListener("load", ready);

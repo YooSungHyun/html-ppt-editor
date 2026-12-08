@@ -6,7 +6,8 @@ Claude never touches files. It reads and edits the document only through five to
   html_read     lines (or one slide/card) of the document, data: blobs folded into placeholders
   html_search   lines that contain a text
   html_edit     an edit batch = one version; refused whole when it cannot be done or would break the document
-  html_check    what the person's browser saw when it drew the current version (script errors, files that failed)
+  html_check    what the person's browser saw when it drew the current version (script errors, files that failed,
+                slides/cards whose content overflows them)
 Every edit goes through `Store.commit`, under the same lock as the person's edits, so neither overwrites the other.
 
 A request carries what Claude's memory of the conversation lacks: the element picked on the preview, the edits
@@ -57,7 +58,7 @@ SYSTEM_PROMPT = """\
 - data: 로 박힌 그림·서체는 ⟦DATA#n …⟧ 자리표로 보입니다. 자리표는 글자 그대로 두거나(옮기기·복제) 통째로 지울 수만 있습니다. 새 그림을 넣거나 그림을 바꾸는 일은 사용자가 화면에서 합니다(그림을 고르고 '그림 바꾸기') — 그렇게 안내합니다.
 - html_edit 의 old 에는 html_read·html_search 가 보여 준 글을 글자 그대로 옮겨 적습니다(앞의 줄 번호 'N| ' 는 빼고). 한 곳만 가리키게 앞뒤를 넉넉히 넣고, 여러 곳을 모두 바꿀 것이면 all: true 를 줍니다. 한 호출의 edits 는 한꺼번에 적용되고 하나라도 못 하면 아무것도 바뀌지 않습니다. 결과가 '받지 않았습니다'로 시작하면 까닭을 읽고 고쳐 다시 부릅니다.
 - 함께 바뀌어야 하는 것은 한 호출에 묶습니다. 한 요청에서 한 수정은 사용자에게 '되돌리기' 한 번으로 묶입니다.
-- html_check 는 스크립트를 바꿨거나, 화면에서 봐야 아는 것(넘침·오류)을 시켰을 때 부릅니다. '확인하지 못했습니다'가 오면 확인했다고 말하지 않습니다.
+- html_check 는 화면이 그려 본 결과(스크립트 오류, 불러오지 못한 파일, 내용이 넘친 장)를 줍니다. 넘침은 장 단위(개요의 장)가 있는 문서에서만 잽니다. 스크립트를 바꿨거나 글을 늘렸을 때, 넘치지 않게 해 달라는 요청일 때 부르고, 넘치면 줄이거나 알립니다. '확인하지 못했습니다'가 오면 확인했다고 말하지 않습니다.
 
 지킬 것
 1. 요청한 것만 바꿉니다. 요청과 상관없는 글·수치·서식·스크립트·주석은 한 글자도 바꾸지 않고, 들여쓰기와 줄바꿈도 원래 모양을 따릅니다.
@@ -84,7 +85,8 @@ EDIT_DESC = (
     "결과는 실제로 된 일의 목록이고, '받지 않았습니다'로 시작하면 문서는 그대로다."
 )
 CHECK_DESC = (
-    "사용자의 화면이 지금 판을 그려 본 결과: 스크립트 오류, 불러오지 못한 파일. 고친 직후에 부르면 화면이 새 판을 그릴 때까지 잠깐 기다린다. "
+    "사용자의 화면이 지금 판을 그려 본 결과: 스크립트 오류, 불러오지 못한 파일, 내용이 상자보다 커서 넘친 장(장 번호와 넘친 크기 — 장 단위가 있는 문서만). "
+    "고친 직후에 부르면 화면이 새 판을 그릴 때까지 잠깐 기다린다. "
     "화면이 열려 있지 않으면 '확인하지 못했습니다'."
 )
 
@@ -260,8 +262,12 @@ class Agent:
         if moved:
             lines.append("그 사이 되돌린 것: " + " / ".join(moved)[:2000] + " — 지금 문서는 그 뒤의 것이다.")
         check = meta.get("check") or {}
-        if check.get("v") == self.store.version(meta) and (check.get("errors") or check.get("failed")):
+        if check.get("v") == self.store.version(meta) and (
+            check.get("errors") or check.get("failed") or check.get("overflow")
+        ):
             marks = []
+            if check.get("overflow"):
+                marks.append("넘친 장 " + overflow_text(check["overflow"]))
             if check.get("errors"):
                 marks.append("스크립트 오류 " + " / ".join(check["errors"][:3]))
             if check.get("failed"):
@@ -421,6 +427,7 @@ class Agent:
                         f"화면이 그려 본 결과(판 {check['v']}):",
                         "스크립트 오류: " + (" / ".join(check.get("errors") or []) or "없음"),
                         "불러오지 못한 파일: " + (", ".join(check.get("failed") or []) or "없음"),
+                        "넘친 장: " + (overflow_text(check.get("overflow") or []) or "없음"),
                     ]
                 )
             )
@@ -609,8 +616,27 @@ def _tool_input(inp: dict) -> str:
             for e in inp["edits"]
             if isinstance(e, dict)
         ]
+        if all(
+            htmldoc.plain(str(e.get("old", "")), 200) == htmldoc.plain(str(e.get("new", "")), 200)
+            for e in inp["edits"]
+            if isinstance(e, dict)
+        ):
+            parts = [p + " (꾸밈·속성만 바뀜)" for p in parts]
         return f"{len(parts)}곳: " + " · ".join(parts)[:300]
     return ", ".join(f"{k}={str(v)[:60]}" for k, v in inp.items())[:200]
+
+
+def overflow_text(found: list) -> str:
+    """Overflowing units in one line: '3번째 장 아래로 +40px · 5번째 장 옆으로 +12px'."""
+    parts = []
+    for o in found[:12]:
+        if not isinstance(o, dict):
+            continue
+        where = [f"아래로 +{o['y']}px" for _ in [0] if o.get("y")] + [
+            f"옆으로 +{o['x']}px" for _ in [0] if o.get("x")
+        ]
+        parts.append(f"{o.get('n')}번째 장 " + " ".join(where))
+    return " · ".join(parts)
 
 
 def _result_problem(message, budget: float) -> str:

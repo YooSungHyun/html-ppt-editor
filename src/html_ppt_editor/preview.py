@@ -59,6 +59,8 @@ def frame_html(doc_id: str, src: str, version: int, view: dict | None) -> str:
         "v": version,
         "frags": frag_src,
         "elems": [{"key": e.key, "tag": e.tag} for e in elems],
+        # the slides/cards (the outline's units), as element markers in order: measured for overflow
+        "units": [k for u in htmldoc.units(src) for k, e in enumerate(elems) if e.node == u.node],
         "scroll": (view or {}).get("scroll") or {},
     }
     hook = HOOK.replace("__SEED__", _script_safe(json.dumps(storage, ensure_ascii=False)))

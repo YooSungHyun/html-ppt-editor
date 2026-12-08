@@ -406,3 +406,42 @@ def test_session_names_that_could_reach_other_files_are_ignored(tmp_path):
     (tmp_path / "p" / "x" / "keep.jsonl").write_text("{}")
     assert forget_sessions(["../x/keep", "*", "x/keep", ""], projects=tmp_path / "p") == []
     assert (tmp_path / "p" / "x" / "keep.jsonl").exists()
+
+
+def test_overflow_reaches_claude_through_html_check_and_the_request(tmp_path):
+    store, doc, agent, scripts, log = _setup(tmp_path, check_wait=0.3)
+
+    async def go():
+        queue = agent.bus.subscribe(doc)
+        store.patch(doc, check={"v": 0, "errors": [], "failed": [], "overflow": [{"n": 3, "y": 42, "x": 0}]})
+        await agent.send(doc, "넘치지 않게 해줘")
+        await agent.tasks[doc]
+        agent.bus.unsubscribe(doc, queue)
+
+    scripts.append([("tool", "html_check", {}), ("result", 0.0)])
+    asyncio.run(go())
+    assert "화면의 검사: 넘친 장 3번째 장 아래로 +42px" in log["prompts"][0]
+    assert "넘친 장: 3번째 장 아래로 +42px" in log["results"][0]["content"][0]["text"]
+
+
+def test_html_check_says_none_when_nothing_overflows(tmp_path):
+    store, doc, agent, scripts, log = _setup(tmp_path, check_wait=0.3)
+
+    async def go():
+        queue = agent.bus.subscribe(doc)
+        store.patch(doc, check={"v": 0, "errors": [], "failed": [], "overflow": []})
+        await agent.send(doc, "확인")
+        await agent.tasks[doc]
+        agent.bus.unsubscribe(doc, queue)
+
+    scripts.append([("tool", "html_check", {}), ("result", 0.0)])
+    asyncio.run(go())
+    assert "넘친 장: 없음" in log["results"][0]["content"][0]["text"]
+
+
+def test_a_tool_line_names_an_attribute_only_edit():
+    from html_ppt_editor.agent import _tool_input
+
+    line = _tool_input({"edits": [{"old": "<h2>제목</h2>", "new": '<h2 style="color:red">제목</h2>'}]})
+    assert line == "1곳: '제목' → '제목' (꾸밈·속성만 바뀜)"
+    assert "꾸밈" not in _tool_input({"edits": [{"old": "<h2>제목</h2>", "new": "<h2>새 제목</h2>"}]})

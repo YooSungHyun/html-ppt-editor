@@ -36,6 +36,16 @@ PNG_RED = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x10\x00\x00\x00\x10\x08\x02\x00\x00\x00\x90\x91h6\x00\x00\x00"
     b"\x19IDATx\x9cc\xf8\xcf\xc0\x80\x17\x8c\x8aF\x05\xa3\x82QA\x02\x00\x0b^\x03\xfd\x8b\x82\x9e\x8a\x00\x00\x00\x00IEND\xaeB`\x82"
 )
+OVERFLOW = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>넘치는 카드</title>
+<style>.card{width:360px;height:200px;overflow:hidden;border:1px solid #ccc;margin:12px;padding:16px;box-sizing:border-box;font:16px/1.5 sans-serif}</style></head>
+<body>
+<section class="card"><h2>첫째</h2><p>짧은 글</p></section>
+<section class="card"><h2>둘째</h2><p>아주 긴 글이 이어집니다. 아주 긴 글이 이어집니다. 아주 긴 글이 이어집니다. 아주 긴 글이 이어집니다.
+아주 긴 글이 이어집니다. 아주 긴 글이 이어집니다. 아주 긴 글이 이어집니다. 아주 긴 글이 이어집니다. 아주 긴 글이 이어집니다.
+아주 긴 글이 이어집니다. 아주 긴 글이 이어집니다. 아주 긴 글이 이어집니다.</p></section>
+<section class="card"><h2>셋째</h2><p>짧은 글</p></section>
+</body></html>
+"""
 SWIPE = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>넘겨보기 덱</title>
 <style>body{margin:0;font-family:sans-serif}.wrap{width:460px}
 #deck{display:flex;gap:10px;overflow-x:auto;scroll-behavior:smooth;scroll-snap-type:x mandatory}
@@ -437,6 +447,21 @@ def main() -> int:
                 sorted(z.namelist()) == ["deck/img/red.png", "deck/index.html"],
                 str(z.namelist()),
             )
+            # ── H ─────────────────────────────────────────────────────
+            over_file = Path(data) / "overflow.html"
+            over_file.write_text(OVERFLOW, encoding="utf-8")
+            page.goto(base + "/")
+            page.set_input_files("input[type=file]", str(over_file))
+            page.wait_for_url("**/docs/*")
+            expect(page.locator("[data-overflow]")).to_be_visible(timeout=8000)
+            note = page.locator("[data-overflow]").inner_text()
+            check(
+                "H: the overflowing card is named on the page",
+                "2번째 장" in note and "1번째" not in note and "3번째" not in note,
+                note,
+            )
+            page.screenshot(path=str(out / "H1-overflow.png"))
+
             # ── G (only with --real-deck) ─────────────────────────────
             if args.real_deck:
                 page.goto(base + "/")
@@ -489,6 +514,13 @@ def main() -> int:
                     "G: the real deck keeps its card over three redraws",
                     start_pos.startswith("5 /") and all(p == start_pos for p in seen),
                     f"{start_pos} -> {seen}",
+                )
+                over = page.locator("[data-overflow]")
+                # what the deck's own layout overflows is reported as found (a real deck may overflow: not a check)
+                print(
+                    "info G: overflow on the real deck:",
+                    over.inner_text() if over.is_visible() else "none",
+                    flush=True,
                 )
                 page.screenshot(path=str(out / "G1-real-deck-card5.png"))
 
