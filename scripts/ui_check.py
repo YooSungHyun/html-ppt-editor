@@ -1440,6 +1440,107 @@ def main() -> int:
                 "<h2>핵심 지표</h2>\n  <p>바로 씀</p>" in got,
                 got[got.find("핵심 지표") :][:80],
             )
+            # V2g N1: typed first, then 삽입 → 새 문단, then typing at once (and text arriving in one go, as from an IME)
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(1200)
+            frame.locator("#s3 h2").click()
+            page.keyboard.press("End")
+            page.keyboard.type("!")
+            page.click("[data-insert] summary")
+            page.click('[data-ins="p"]')
+            page.keyboard.type("곧바로", delay=25)
+            page.keyboard.insert_text(" 한 번에")
+            frame = page.locator("iframe[data-frame]").content_frame
+            expect(frame.locator("p.hpe-editing")).to_be_visible(timeout=10000)
+            page.wait_for_timeout(300)
+            page.click('[data-cmd="save"]')
+            got = wait_source(doc_w, lambda t: "곧바로" in t, "N1")
+            check(
+                "V2g-N1: typed, then 삽입 → 새 문단, then typing at once: every key lands in the new paragraph",
+                "<h2>잘한 점!</h2>\n  <p>곧바로 한 번에</p>" in got,
+                got[got.find("잘한 점") :][:60],
+            )
+            # V2g N2/N3: while a version from elsewhere waits, moving to the very text it changed draws it first
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(1200)
+            frame.locator("#s4 h2").click()
+            page.keyboard.press("End")
+            page.keyboard.type(" (A)")
+            now = source(doc_w)
+            kb, eb = next(
+                (k, e)
+                for k, e in enumerate(hd.elements(now))
+                if e.tag == "li" and "결제 오류" in now[e.start : e.end]
+            )
+            page.evaluate(
+                "async ([doc, k, key]) => fetch(`/docs/${doc}/block`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({k, key, new: '결제 오류가 두 번 났다 (B 탭)'})})",
+                [doc_w, kb, eb.key],
+            )
+            page.wait_for_timeout(600)
+            note = page.locator("[data-toolbar-note]").inner_text()
+            check(
+                "V2g-N2: the waiting note does not send the person to Esc (which drops the typing)",
+                "새 판" in note and "Esc" not in note,
+                note,
+            )
+            frame.locator("li", has_text="결제 오류").click()  # the text the waiting version changed
+            frame = page.locator("iframe[data-frame]").content_frame
+            expect(frame.locator("li.hpe-editing", has_text="(B 탭)")).to_be_visible(timeout=10000)
+            page.keyboard.press("End")
+            page.keyboard.type(" + A")
+            page.click('[data-cmd="save"]')
+            got = wait_source(doc_w, lambda t: "(B 탭) + A" in t, "N3")
+            check(
+                "V2g-N3: moving to a text the waiting version changed opens it as it is now; the typing on both texts is kept",
+                "<h2>아쉬운 점 (A)</h2>" in got and "<li>결제 오류가 두 번 났다 (B 탭) + A</li>" in got,
+                got[got.find("아쉬운 점") :][:160],
+            )
+            check(
+                "V2g-N3: and nothing was refused",
+                page.locator(".ev.error").count() == 0,
+                page.locator(".ev.error").all_inner_texts().__repr__()[:200],
+            )
+            # an undo while a version from elsewhere waits shows that version first, it does not take it back unseen
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(1200)
+            frame.locator("#s6 h1").click()
+            page.keyboard.press("End")
+            page.keyboard.type("~")
+            now = source(doc_w)
+            kc, ec = next(
+                (k, e)
+                for k, e in enumerate(hd.elements(now))
+                if e.tag == "li" and "웹 버전" in now[e.start : e.end]
+            )
+            page.evaluate(
+                "async ([doc, k, key]) => fetch(`/docs/${doc}/block`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({k, key, new: '웹 버전 리뉴얼 (C 탭)'})})",
+                [doc_w, kc, ec.key],
+            )
+            page.wait_for_timeout(600)
+            page.click("[data-undo]")
+            page.wait_for_timeout(2500)
+            got = source(doc_w)
+            frame = page.locator("iframe[data-frame]").content_frame
+            check(
+                "V2g: 되돌리기 while a version from elsewhere waits shows it first instead of undoing it unseen",
+                "(C 탭)" in got
+                and "감사합니다~" in got
+                and frame.locator("li", has_text="(C 탭)").count() == 1,
+            )
+            # after 삽입 the person goes to the chat box: what they type stays there
+            frame.locator("#s2 h2").click()
+            page.click("[data-insert] summary")
+            page.click('[data-ins="p"]')
+            page.click("#ask-text")
+            page.keyboard.type("채팅에 쓰는 글")
+            page.wait_for_timeout(2500)
+            check(
+                "V2g: after 삽입, typing that moved to the chat box stays in the chat box",
+                page.locator("#ask-text").input_value() == "채팅에 쓰는 글",
+                page.locator("#ask-text").input_value(),
+            )
+            page.fill("#ask-text", "")
+
             # two formats in a row on the same words
             frame = page.locator("iframe[data-frame]").content_frame
             page.wait_for_timeout(1200)

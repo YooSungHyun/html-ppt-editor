@@ -19,6 +19,9 @@
   var reselect = null; // the element to pick again once the next version is drawn (its number there)
   var reselectKey = null; // ... and its fingerprint, when a version from elsewhere may have moved the numbers
   var reselectType = false; // ... and open it for typing (a new paragraph, the first cell of a new table)
+  var reselectAt = null; // ... at this place in it (where the person clicked), and by number if it changed meanwhile
+  var reselectTag = null;
+  var waitingSent = false; // the preview has been told a version from elsewhere is waiting
   var lastN = 0;
   var live = null; // Claude's reply as it arrives
   var working = null;
@@ -289,13 +292,22 @@
       hold = !!m.hold || dirty;
       showToolbar();
       toFrame({ kind: "mode", on: tab === "edit" });
+      waitingSent = false; // (a new preview: it starts not waiting)
       if (reselect != null) {
-        var typing = reselectType && tab === "edit";
-        toFrame({ kind: "select", k: reselect, key: reselectKey, reveal: true, type: typing, text: typing ? takeTypeAhead() : "" });
-        typeAhead = null;
+        // typing starts in it unless the person has gone on elsewhere on the page meanwhile (the chat box…)
+        var away = document.activeElement && document.activeElement !== document.body && document.activeElement !== frame && document.activeElement !== aheadBox;
+        var typing = reselectType && tab === "edit" && !away;
+        toFrame({
+          kind: "select", k: reselect, key: reselectKey, reveal: true, type: typing, text: typing ? takeTypeAhead() : "",
+          at: reselectAt, tag: reselectTag, loose: !!reselectTag,
+        });  // prettier-ignore
+        if (reselectType) typeAhead = null; // (a redraw before an insert leaves what is being typed for the insert's)
+        if (away) stopTypeAhead();
         reselect = null;
         reselectKey = null;
         reselectType = false;
+        reselectAt = null;
+        reselectTag = null;
       } else if (picked && picked.k != null) {
         // the same element in the new version: by its number when only this page changed the document, else by its fingerprint
         toFrame({ kind: "select", k: picked.k, key: foreign ? picked.key : null });
@@ -317,8 +329,16 @@
       flushed();
     } else if (m.kind === "write") {
       relay(m);
+    } else if (m.kind === "reopen") {
+      // the person moved to another text while a version from elsewhere waited: it is drawn, and that text opens in it
+      reselect = typeof m.k === "number" ? m.k : null;
+      reselectKey = typeof m.key === "string" ? m.key : null;
+      reselectTag = typeof m.tag === "string" ? m.tag : null;
+      reselectAt = m.at && typeof m.at === "object" ? m.at : null;
+      reselectType = reselect != null;
     } else if (m.kind === "broken") {
-      flash(String(m.error || "저장하지 못했습니다."));
+      var lost = typeof m.lost === "string" && m.lost.trim() ? " 저장되지 않은 글(복사해 다시 넣으세요): «" + m.lost.trim() + "»" : "";
+      flash(String(m.error || "저장하지 못했습니다.") + lost);
       dirty = false;
       hold = false;
       frameOpen = false;
@@ -434,8 +454,12 @@
   // a version made elsewhere waits while the person types: say so above the preview
   function showWaiting() {
     var waiting = hold && latestV !== frameV;
-    if (waiting) tbNote.textContent = "새 판(판 " + latestV + ")이 와 있습니다 — 이 글을 마치면(다른 곳을 누르거나 Esc) 보입니다.";
+    if (waiting) tbNote.textContent = "새 판(판 " + latestV + ")이 와 있습니다 — 저장을 누르거나 다른 곳(다른 글도)을 누르면 보입니다.";
     else if (/^새 판/.test(tbNote.textContent)) tbNote.textContent = frameOpen ? "" : tbNoteText;
+    if (waiting !== waitingSent) {
+      waitingSent = waiting;
+      toFrame({ kind: "waiting", on: waiting }); // moving to another text then draws it first (frame.js reopenLater)
+    }
   }
   // what is typed right after 삽입, while the preview draws the new block: an off-screen box on the page takes it
   // (Hangul composition included), and it is typed into the block when the block opens
@@ -943,8 +967,22 @@
   }
 
   // ── buttons and the request box ───────────────────────────────────
-  $("[data-undo]").addEventListener("click", function () { flush().then(function () { return post("/undo"); }).catch(function (e) { flash(e.message); }); });
-  $("[data-redo]").addEventListener("click", function () { flush().then(function () { return post("/redo"); }).catch(function (e) { flash(e.message); }); });
+  function step(kind) {
+    // a version made elsewhere that the person has not seen yet is shown first, not taken back unseen (judged at the
+    // click: closing the open text below draws it already)
+    var unseen = latestV !== frameV;
+    flush()
+      .then(function () {
+        if (unseen || latestV !== frameV) {
+          toolbarNote("다른 곳에서 만든 새 판을 먼저 보여 드렸습니다 — " + (kind === "undo" ? "되돌리려면" : "다시 하려면") + " 한 번 더 누르세요.");
+          return ensureDrawn();
+        }
+        return post("/" + kind);
+      })
+      .catch(function (e) { flash(e.message); });
+  }
+  $("[data-undo]").addEventListener("click", function () { step("undo"); });
+  $("[data-redo]").addEventListener("click", function () { step("redo"); });
   // leaving the editor: 목록 saves first; a reload or closing the tab asks the browser to warn while something is unsaved
   $(".home-link").addEventListener("click", function (ev) {
     if (!dirty && !sourceDirty) return;

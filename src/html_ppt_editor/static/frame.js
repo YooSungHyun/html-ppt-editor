@@ -140,6 +140,8 @@
   // text by a click or Tab keeps it going). While it lasts the page does not redraw for a version made elsewhere —
   // the caret would close under the person's hands; it is drawn when the text closes.
   var session = false;
+  var waiting = false; // the page has a version made elsewhere that is not drawn yet (it says so)
+  var pendingReopen = null; // a text to open in that version once it is drawn (the person moved to it)
   function busy() {
     return !!(inflight || queue.length);
   }
@@ -152,7 +154,7 @@
     // typing session is going on: a version made elsewhere waits. A text that is only open (clicked, nothing typed)
     // is neither: a new version is drawn at once (the caret closes), and leaving does not ask.
     var on = !!(editing && changed(editing)) || busy();
-    var hold = on || !!(editing && session);
+    var hold = on || !!(editing && session) || !!pendingReopen;
     if (on !== lastDirty || hold !== lastHold) {
       lastDirty = on;
       lastHold = hold;
@@ -187,7 +189,7 @@
     if (!inflight || m.id !== inflight.id) return;
     var job = inflight.job;
     inflight = null;
-    if (!m.ok) return broken(m.error);
+    if (!m.ok) return broken(m.error, job.text ? job.text() : "");
     try {
       job.done(m.d || {});
     } catch (e) {
@@ -195,9 +197,11 @@
     }
     pump();
   }
-  function broken(error) {
+  function broken(error, lost) {
     // a save was refused: the screen no longer matches the server. Close the text; the page draws the server's version.
     queue = [];
+    var open = editing ? editing.el.textContent.trim() : "";
+    if (open && (!lost || lost.indexOf(open) < 0)) lost = lost ? lost + "\n" + open : open;
     if (editing) {
       editing.el.removeAttribute("contenteditable");
       editing.el.classList.remove("hpe-editing");
@@ -207,7 +211,8 @@
     lastDirty = false;
     lastHold = false;
     session = false;
-    say("broken", { error: error || "저장하지 못했습니다." });
+    pendingReopen = null;
+    say("broken", { error: error || "저장하지 못했습니다.", lost: (lost || "").slice(0, 2000) });
     var w = idleWaiters;
     idleWaiters = [];
     w.forEach(function (fn) { fn(); });
@@ -274,6 +279,7 @@
   function saveBlock(el, align, tag) {
     save({
       op: "block",
+      text: function () { return el.textContent.trim(); },
       body: function () {
         var id = ident(el);
         if (!id) return null;
@@ -348,6 +354,7 @@
     if (align !== undefined || retagTo) saveBlock(X, align, retagTo); // the toolbar's changes on X go first
     save({
       op: "split",
+      text: function () { return (X.textContent.trim() + "\n" + Y.textContent.trim()).trim(); },
       body: function () {
         var id = ident(X);
         if (!id) return null;
@@ -400,6 +407,7 @@
     if (blank(X)) X.innerHTML = "<br>";
     save({
       op: "join",
+      text: function () { return X.textContent.trim(); },
       body: function () {
         var id = ident(Y);
         if (!id) return null;
@@ -422,12 +430,27 @@
     }
     if (selected === Y || selected === e.el) select(X);
   }
+  function reopenLater(el, at) {
+    // a version made elsewhere is waiting: what was typed is saved, the version is drawn, and this text opens in it
+    // (where the person clicked) — so it is typed into as it is now, not as it was
+    pendingReopen = el;
+    if (editing) closeText(true, true);
+    session = false;
+    select(el, true);
+    whenIdle(function () {
+      var id = ident(el) || {};
+      say("reopen", { k: id.k, key: id.key, tag: el.tagName.toLowerCase(), at: at });
+      pendingReopen = null;
+      tellDirty();
+    });
+  }
   function moveText(step) {
     var all = Array.prototype.filter.call(document.querySelectorAll("[data-hpe-t],[data-hpe-y]"), function (el) {
       return el.getClientRects().length > 0;
     });
     var next = all[all.indexOf(editing.el) + step];
     if (!next) return;
+    if (waiting) return reopenLater(next, { where: step > 0 ? "start" : "end" });
     closeText(true, true);
     if (openText(next, null, null, step > 0 ? "start" : "end")) select(next);
     else {
@@ -590,6 +613,11 @@
       ev.preventDefault();
       ev.stopPropagation();
       var block = t.tagName === "IMG" ? null : textBlock(t);
+      if (block && waiting && !(editing && editing.el === block)) {
+        var r = block.getBoundingClientRect();
+        reopenLater(block, { dx: ev.clientX - r.left, dy: ev.clientY - r.top });
+        return;
+      }
       if (block) {
         if (editing && editing.el !== block) closeText(true, true);
         if (!editing && !openText(block, ev.clientX, ev.clientY)) {
@@ -931,17 +959,30 @@
       // the page is about to download, send, switch tab, act on an element...: save what is typed, then say so
       if (editing) closeText(true);
       whenIdle(function () { say("flushed", {}); });
+    } else if (m.kind === "waiting") {
+      waiting = !!m.on;
     } else if (m.kind === "written") {
       answered(m);
     } else if (m.kind === "cmd") {
       cmd(String(m.name || ""), typeof m.value === "string" ? m.value : "");
     } else if (m.kind === "select") {
       var el = m.k == null ? null : byK(m.k, m.key || null);
+      if (!el && m.loose && m.k != null) {
+        // the text was changed by that version (its fingerprint is new): the element at that number, if it is the same kind
+        var at = byK(m.k, null);
+        if (at && at.tagName.toLowerCase() === m.tag) el = at;
+      }
       if (m.type && el && editMode) {
         // just put in (a new paragraph, a list, a table): typing starts in it, in its first text — with the keys the
         // person typed on the page while this was being drawn
         var first = el.matches("[data-hpe-t]") ? el : el.querySelector("[data-hpe-t]");
-        if (first && !editing && openText(first, null, null, "start")) {
+        var px = null, py = null;
+        if (first && m.at && m.at.dx != null) {
+          var box = first.getBoundingClientRect();
+          px = box.left + m.at.dx;
+          py = box.top + m.at.dy;
+        }
+        if (first && !editing && openText(first, px, py, (m.at && m.at.where) || "start")) {
           el = first;
           if (typeof m.text === "string" && m.text) {
             document.execCommand("insertText", false, m.text.slice(0, 2000));
