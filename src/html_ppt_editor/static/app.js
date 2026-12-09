@@ -8,7 +8,8 @@
   var past = JSON.parse(document.getElementById("history").textContent);
   var base = "/docs/" + S.id;
   var $ = function (sel) { return document.querySelector(sel); };
-  var frame = $("[data-frame]");
+  var frame = $("[data-frame]"); // the preview on screen (a newer version loads out of sight, then takes its place)
+  var frames = $("[data-frames]");
   var logBox = $("[data-log]");
   var hint = $("[data-hint]");
   var tab = "edit"; // 편집 · HTML · 미리보기
@@ -246,7 +247,10 @@
       if (!sourceDirty) loadSource();
       else sourceNote.textContent = "그 사이 문서가 바뀌었습니다(판 " + v + ") — 지금 적용하면 거절됩니다. 고친 것을 복사해 두고 다시 불러오세요.";
     }
-    if (!mine[v] && !writesInFlight) foreign = true;
+    if (!mine[v]) {
+      if (writesInFlight) unclaimed.push(v); // (most likely the save's own: decided when its answer comes)
+      else foreign = true;
+    }
     if (sourceDoneV != null && v !== sourceDoneV) sourceDone = sourceDoneV = null;
     if (v !== frameV && !hold && !reopening) redraw(false); // while the person is typing, it is drawn when the text closes
     showWaiting();
@@ -259,18 +263,62 @@
     void label.offsetWidth;
     label.classList.add("bump");
   }
-  var outgoing = null; // the preview being replaced: {v, until}
+  // A newer version is drawn in a second preview, out of sight and out of reach (inert), while the one on screen stays
+  // as it is: when the new one is ready (loaded, the person's place put back) it takes the old one's place at once.
+  // So nothing is ever clicked or typed into a preview that is still loading, and a click in the old one meanwhile is
+  // looked for in the new one (frame.js: closing).
+  var incoming = null; // the preview loading the newer version
+  var outgoing = null; // the preview just replaced, {win, v, until}: its last clicks are still taken, for a few seconds
+  var frameShown = false; // the first preview has been shown (until then, a newer version simply loads in it instead)
+  var scrolledMeanwhile = null; // where the person scrolled the old preview while the new one was loading
+  var readyLater = null; // the new preview is ready, but the person is typing in the old one: it waits for them
   function redraw(again) {
     toFrame({ kind: "closing" }); // a text clicked in the old preview now opens in the new one
-    outgoing = { v: frameDrawnV, until: Date.now() + 5000 };
     redrawing = true;
+    scrolledMeanwhile = null;
+    readyLater = null;
     // the preview always loads the server's current version; draw it, and let the frame's ready message confirm
     frameV = latestV;
     setLabel(latestV, true);
     var v = latestV;
     saveView().finally(function () {
-      frame.src = S.frame + "?v=" + v + (tab === "edit" ? "&mode=edit" : "") + (again ? "&r=" + Date.now() : "");
+      var url = S.frame + "?v=" + v + (tab === "edit" ? "&mode=edit" : "") + (again ? "&r=" + Date.now() : "");
+      if (!frameShown) {
+        frame.src = url;
+        return;
+      }
+      if (incoming) incoming.remove(); // (an even newer version came while it loaded)
+      var next = document.createElement("iframe");
+      next.className = frame.className;
+      next.title = frame.title;
+      next.setAttribute("sandbox", frame.getAttribute("sandbox"));
+      next.style.cssText = frame.style.cssText;
+      next.inert = true;
+      next.setAttribute("data-frame-next", "");
+      next.src = url;
+      frames.appendChild(next);
+      incoming = next;
     });
+  }
+  function swapIn() {
+    // a text open with the keyboard in it (clicked, nothing typed yet) is not closed under the person's hands: it opens
+    // again in the new version, where it went, with the caret where it was — what they type meanwhile is kept
+    var old = frame;
+    var carry =
+      tab === "edit" && frameOpen && !hold && document.activeElement === old && picked && picked.k != null && typeof picked.v === "number"
+        ? { k: picked.k, key: picked.key, ofV: picked.v, at: lastChars != null ? { chars: lastChars } : null }
+        : null;
+    frame = incoming;
+    incoming = null;
+    frame.removeAttribute("data-frame-next");
+    frame.setAttribute("data-frame", "");
+    frame.inert = false;
+    outgoing = { win: old.contentWindow, v: frameDrawnV, until: Date.now() + 5000 };
+    old.remove();
+    if (carry) startTypeAhead();
+    if (scrolledMeanwhile) toFrame({ kind: "place", scroll: scrolledMeanwhile });
+    scrolledMeanwhile = null;
+    return carry;
   }
   function saveView() {
     clearTimeout(viewTimer);
@@ -283,62 +331,79 @@
     message.hpe = 1;
     if (frame.contentWindow) frame.contentWindow.postMessage(message, "*");
   }
-  window.addEventListener("message", function (ev) {
-    if (ev.source !== frame.contentWindow) {
-      // only our frame, and only these kinds — except a click in the preview being replaced (its messages come from a
-      // window the page can no longer name): its reopen requests, for a few seconds, from that very version
-      var mm = ev.data;
-      var late = outgoing && Date.now() < outgoing.until && mm && mm.hpe === 1 && mm.v === outgoing.v;
-      if (!late || !/^(clicked|reopen-start|reopen)$/.test(mm.kind)) return;
+  function onReady(m) {
+    if (!frameShown) {
+      frameShown = true;
+      frame.inert = false;
+      var wait = $("[data-frames-wait]");
+      if (wait) wait.remove();
     }
+    frameDrawnV = m.v;
+    redrawing = false;
+    if (notFoundAhead) {
+      // the clicked text was not found: the new version is drawn now; what was typed meanwhile is shown, not put anywhere
+      notFoundAhead = false;
+      var typedNF = takeTypeAhead();
+      stopTypeAhead();
+      flash("누른 글을 새 판에서 확실히 찾지 못했습니다(지워졌거나, 똑같은 글이 여럿 있어 어느 것인지 모릅니다) — 새 판에서 쓸 곳을 다시 눌러 주세요." + (typedNF.trim() ? " 그동안 친 글(넣지 않았습니다): «" + typedNF.trim() + "»" : ""));
+    }
+    frame.setAttribute("data-ready", String(m.v)); // (the preview's bridge is listening: for the browser checks)
+    if (typeof m.v === "number" && m.v !== frameV) {
+      frameV = m.v; // what is really on screen
+      setLabel(m.v, false);
+    }
+    fillFonts(Array.isArray(m.fonts) ? m.fonts : []);
+    frameOpen = !!m.open;
+    dirty = !!m.dirty;
+    hold = !!m.hold || dirty;
+    showToolbar();
+    toFrame({ kind: "mode", on: tab === "edit" });
+    waitingSent = false; // (a new preview: it starts not waiting)
+    if (reselect != null) {
+      // typing starts in it unless the person has gone on elsewhere on the page meanwhile (the chat box…)
+      var away = document.activeElement && document.activeElement !== document.body && document.activeElement !== frame && document.activeElement !== aheadBox;
+      var typing = reselectType && tab === "edit" && !away;
+      toFrame({ kind: "select", k: reselect, key: reselectKey, reveal: true, type: typing, at: reselectAt, restore: true });
+      if (away) stopTypeAhead();
+      reselect = null;
+      reselectKey = null;
+      reselectType = false;
+      reselectAt = null;
+    } else if (picked && picked.k != null) {
+      // the same element in the new version: by its number when only this page changed the document, else by its fingerprint
+      toFrame({ kind: "select", k: picked.k, key: foreign ? picked.key : null, restore: true });
+    } else drawn();
+    foreign = false;
+  }
+  window.addEventListener("message", function (ev) {
     var m = ev.data;
     if (!m || m.hpe !== 1) return;
+    if (incoming && ev.source === incoming.contentWindow) {
+      if (m.kind !== "ready") return; // (nothing else is taken from a preview not shown yet)
+      if (hold) {
+        // the person is typing (or pressing) in the preview shown: it stays until they stop, so nothing typed there is
+        // lost with it
+        readyLater = m;
+        showWaiting();
+        return;
+      }
+      var carried = swapIn();
+      onReady(m);
+      if (carried) reopen(carried);
+      return;
+    } else if (ev.source !== frame.contentWindow) {
+      // only our frame — except a click in the preview just replaced, sent as it went (it is looked for in the new one):
+      // only these kinds, for a few seconds, from that window or (a removed frame's messages may come without one)
+      // that version
+      var late = outgoing && Date.now() < outgoing.until && (ev.source === outgoing.win || m.v === outgoing.v);
+      if (!late || !/^(clicked|reopen-start|reopen|ahead)$/.test(m.kind)) return;
+    }
     if (m.kind === "ready") {
-      frameDrawnV = m.v;
-      redrawing = false;
-      if (notFoundAhead) {
-        // the clicked text was not found: the new version is drawn now; what was typed meanwhile is shown, not put anywhere
-        notFoundAhead = false;
-        var typedNF = takeTypeAhead();
-        stopTypeAhead();
-        flash("누른 글을 새 판에서 확실히 찾지 못했습니다(지워졌거나, 똑같은 글이 여럿 있어 어느 것인지 모릅니다) — 새 판에서 쓸 곳을 다시 눌러 주세요." + (typedNF.trim() ? " 그동안 친 글(넣지 않았습니다): «" + typedNF.trim() + "»" : ""));
-      }
-      frame.setAttribute("data-ready", String(m.v)); // (the preview's bridge is listening: for the browser checks)
-      if (typeof m.v === "number" && m.v !== frameV) {
-        frameV = m.v; // what is really on screen
-        setLabel(m.v, false);
-      }
-      fillFonts(Array.isArray(m.fonts) ? m.fonts : []);
-      frameOpen = !!m.open;
-      dirty = !!m.dirty;
-      hold = !!m.hold || dirty;
-      showToolbar();
-      toFrame({ kind: "mode", on: tab === "edit" });
-      waitingSent = false; // (a new preview: it starts not waiting)
-      if (reselect != null) {
-        // typing starts in it unless the person has gone on elsewhere on the page meanwhile (the chat box…)
-        var away = document.activeElement && document.activeElement !== document.body && document.activeElement !== frame && document.activeElement !== aheadBox;
-        var typing = reselectType && tab === "edit" && !away;
-        toFrame({ kind: "select", k: reselect, key: reselectKey, reveal: true, type: typing, at: reselectAt, restore: true });
-        if (away) stopTypeAhead();
-        reselect = null;
-        reselectKey = null;
-        reselectType = false;
-        reselectAt = null;
-      } else if (picked && picked.k != null) {
-        // the same element in the new version: by its number when only this page changed the document, else by its fingerprint
-        toFrame({ kind: "select", k: picked.k, key: foreign ? picked.key : null, restore: true });
-      } else drawn();
-      foreign = false;
+      onReady(m);
     } else if (m.kind === "select") {
       setPicked(m.el && m.el.k != null ? m.el : null);
       setOpsBusy(false);
       drawn();
-    } else if (m.kind === "early-click") {
-      // a click in the preview before it has loaded: the page keeps what is typed until the click is acted on
-      pickSeq++;
-      if (!typeAhead) startTypeAhead();
-      else aheadBox.focus({ preventScroll: true });
     } else if (m.kind === "clicked") {
       pickSeq++; // the person clicked in the preview (an action pressed before this stops instead of hitting it)
     } else if (m.kind === "editing") {
@@ -354,7 +419,18 @@
     } else if (m.kind === "dirty") {
       dirty = !!m.on;
       hold = !!m.hold || dirty;
-      if (!hold && !reopening && latestV !== frameV) redraw(false);
+      if (!hold && readyLater && incoming) {
+        // they have stopped: the waiting preview takes its place — or, when what they typed made a newer version
+        // meanwhile, that one is drawn instead
+        var later = readyLater;
+        readyLater = null;
+        if (later.v !== latestV) redraw(false);
+        else {
+          var carried2 = swapIn();
+          onReady(later);
+          if (carried2) reopen(carried2);
+        }
+      } else if (!hold && !reopening && latestV !== frameV) redraw(false);
       showWaiting();
     } else if (m.kind === "flushed") {
       flushed();
@@ -377,8 +453,16 @@
       stopTypeAhead();
     } else if (m.kind === "reopen-start") {
       reopening = true; // the waiting version is drawn once the text is found in it
-      if (!typeAhead) startTypeAhead(); // what the person types from now on is kept until the text opens
+      if (m.pick) {
+        // a picture or a box: picked in the new version, nothing to type into
+      } else if (!typeAhead) startTypeAhead(); // what the person types from now on is kept until the text opens
       else aheadBox.focus({ preventScroll: true }); // (a second click: what was typed after the first goes on too)
+    } else if (m.kind === "ahead") {
+      // keys that reached the preview right after the press, before the box had the focus: they came first
+      if (typeAhead && aheadSent == null && typeof m.text === "string" && m.text.length === 1) {
+        aheadBox.value = aheadBox.value.slice(0, aheadFirst) + m.text + aheadBox.value.slice(aheadFirst);
+        aheadFirst += 1;
+      }
     } else if (m.kind === "reopen") {
       // the person moved to another text while a version from elsewhere waited: find that text in the newest version
       // (by where it went, not by its old number), then draw it and open the text there
@@ -412,6 +496,7 @@
       post("/report", { v: m.v, errors: (m.errors || []).slice(0, 20), failed: (m.failed || []).slice(0, 20), overflow: over, unmeasured: unseen }).catch(function () {});
     } else if (m.kind === "where") {
       view = { scroll: m.scroll || {}, storage: m.storage || null };
+      if (incoming) scrolledMeanwhile = view.scroll;
       clearTimeout(viewTimer);
       viewTimer = setTimeout(saveView, 1500);
     }
@@ -486,18 +571,35 @@
   }
   // the preview's saves, sent one at a time (the preview waits for each answer before the next)
   var writesInFlight = 0; // this page's own saves on their way: a version arriving now is most likely one of them
+  var unclaimed = []; // ... the versions that did: once the saves are answered, any that is not one of them came from elsewhere
+  function claim() {
+    if (writesInFlight) return;
+    if (unclaimed.some(function (u) { return !mine[u]; })) foreign = true;
+    unclaimed = [];
+  }
   function relay(m) {
     var path = { block: "/block", split: "/split", join: "/join" }[m.op];
     if (!path || !m.body || typeof m.body !== "object") return;
     writesInFlight++;
     post(path, m.body)
+      .then(
+        function (d) {
+          writesInFlight--;
+          if (typeof d.v === "number") mine[d.v] = true;
+          claim();
+          return d;
+        },
+        function (err) {
+          writesInFlight--;
+          claim();
+          throw err;
+        }
+      )
       .finally(function () {
-        writesInFlight--;
         setTimeout(showWaiting, 0);
       })
       .then(function (d) {
         if (typeof d.v === "number") {
-          mine[d.v] = true;
           if (typeof d.prev === "number" && d.prev !== frameV) foreign = true; // another version came in between
           if (d.prev === frameV) {
             frameV = d.v; // the preview already shows it: no redraw
@@ -543,12 +645,12 @@
           reselect = d.k;
           reselectKey = d.key;
           reselectAt = m.at && typeof m.at === "object" ? m.at : null;
-          reselectType = true;
+          reselectType = !m.pick;
           if (!redrawing) redraw(false);
           return;
         }
         toFrame({ kind: "closing", on: false });
-        toFrame({ kind: "select", k: d.k, key: d.key, reveal: true, type: true, at: m.at && typeof m.at === "object" ? m.at : null, restore: true });
+        toFrame({ kind: "select", k: d.k, key: d.key, reveal: true, type: !m.pick, at: m.at && typeof m.at === "object" ? m.at : null, restore: true });
       });
   }
   var notFoundAhead = false;
@@ -560,7 +662,7 @@
   }
   // a version made elsewhere waits while the person types: say so above the preview
   function showWaiting() {
-    var waiting = (hold || reopening) && latestV !== frameV && !writesInFlight;
+    var waiting = ((hold || reopening) && latestV !== frameV || !!readyLater) && !writesInFlight;
     if (waiting) tbNote.textContent = "새 판(판 " + latestV + ") 기다림 — 저장하거나 다른 곳을 누르면 보입니다";
     else if (/^새 판/.test(tbNote.textContent)) tbNote.textContent = frameOpen ? "" : tbNoteText;
     if (waiting !== waitingSent) {
@@ -572,10 +674,13 @@
   // (Hangul composition included), and it is typed into the block when the block opens
   var aheadBox = $("[data-type-ahead]");
   var aheadTimer = null;
+  var aheadFirst = 0; // how many letters at the start of the box came from the preview (keys before the box had the focus)
   function startTypeAhead() {
     aheadBox.value = "";
+    aheadFirst = 0;
     aheadBox.focus({ preventScroll: true });
     typeAhead = { box: aheadBox, until: Date.now() + 10000 };
+    toolbarOn();
     clearTimeout(aheadTimer);
     aheadTimer = setTimeout(function () {
       // nothing opened in time: what was kept is shown (not lost silently), and the box lets go
@@ -588,8 +693,10 @@
     clearTimeout(aheadTimer);
     typeAhead = null;
     aheadSent = null;
+    aheadFirst = 0;
     aheadBox.value = "";
     if (document.activeElement === aheadBox) aheadBox.blur();
+    toolbarOn();
   }
   var aheadComposing = false;
   var handOverLater = false;
@@ -616,9 +723,13 @@
   var tbNote = $("[data-toolbar-note]");
   var tbNoteText = tbNote.textContent;
   var noteTimer = null;
+  function toolbarOn() {
+    // (while keys are kept for a text that is opening, formatting waits for it: what it would apply to is not there yet)
+    toolbar.querySelectorAll("[data-cmd]").forEach(function (c) { c.disabled = !frameOpen || !!typeAhead; });
+  }
   function showToolbar() {
     toolbar.hidden = tab !== "edit";
-    toolbar.querySelectorAll("[data-cmd]").forEach(function (c) { c.disabled = !frameOpen; });
+    toolbarOn();
     toolbar.classList.toggle("on", frameOpen);
     if (!frameOpen) {
       tbNote.textContent = tbNoteText;
@@ -641,12 +752,14 @@
     });
     box.title = list.length ? "글꼴 — 이 문서가 가진 서체" : "글꼴 — 이 문서는 따로 가진 서체가 없습니다";
   }
+  var lastChars = null; // where the caret is in the open text (letters from its start)
   function showCaret(m) {
+    lastChars = typeof m.chars === "number" ? m.chars : null;
     if (frameOpen && tbNote.textContent === tbNoteText) tbNote.textContent = "";
     var block = toolbar.querySelector('[data-cmd="block"]');
     var known = Array.prototype.some.call(block.options, function (o) { return o.value === m.tag; });
     block.value = known ? m.tag : "";
-    block.disabled = !frameOpen || !m.retag;
+    block.disabled = !frameOpen || !!typeAhead || !m.retag;
     ["bold", "italic", "underline", "strike"].forEach(function (name) {
       var b = toolbar.querySelector('[data-state="' + name + '"]');
       if (b) b.setAttribute("aria-pressed", String(!!m[name]));
@@ -654,7 +767,7 @@
     toolbar.querySelectorAll('[data-cmd="align"]').forEach(function (b) {
       b.setAttribute("aria-pressed", String(b.getAttribute("data-value") === m.align));
     });
-    toolbar.querySelector('[data-cmd="unlink"]').disabled = !frameOpen || !m.link;
+    toolbar.querySelector('[data-cmd="unlink"]').disabled = !frameOpen || !!typeAhead || !m.link;
   }
   function run(name, value) {
     toFrame({ kind: "cmd", name: name, value: value || "" });
@@ -713,7 +826,7 @@
         b.setAttribute("aria-selected", String(b.getAttribute("data-tab") === name));
       });
       var html = name === "html";
-      frame.hidden = html;
+      frames.hidden = html;
       sourceBox.hidden = !html;
       $(".stage").classList.toggle("editing", name === "edit");
       toFrame({ kind: "mode", on: name === "edit" });
@@ -727,9 +840,12 @@
   // device width: the whole stage, a tablet (768) or a phone (390) — kept for this document in this browser
   var WIDTH_KEY = "hpe-width-" + S.id;
   function setWidth(w) {
-    frame.style.width = w ? w + "px" : "";
-    frame.style.boxSizing = w ? "content-box" : ""; // the page inside gets exactly w pixels
-    frame.style.alignSelf = w ? "center" : "";
+    [frame, incoming].forEach(function (f) {
+      if (!f) return;
+      f.style.width = w ? w + "px" : "";
+      f.style.boxSizing = w ? "content-box" : ""; // the page inside gets exactly w pixels
+      f.style.justifySelf = w ? "center" : "";
+    });
     document.querySelectorAll("[data-width]").forEach(function (b) {
       b.setAttribute("aria-pressed", String((+b.getAttribute("data-width") || 0) === (w || 0)));
     });

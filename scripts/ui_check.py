@@ -329,6 +329,9 @@ def main() -> int:
                 before = page.locator("[data-ver]").inner_text()
                 page.click(f'[data-op="{name}"]')
                 expect(page.locator("[data-ver]")).not_to_have_text(before, timeout=15000)
+                # (the new version loads behind the preview shown and takes its place when ready)
+                now = page.locator("[data-ver]").inner_text().split()[-1]
+                expect(page.locator(f'iframe[data-frame][data-ready="{now}"]')).to_be_attached(timeout=15000)
                 if name != "del":
                     expect(page.locator('[data-op="dup"]')).to_be_enabled(timeout=15000)
 
@@ -1717,8 +1720,9 @@ def main() -> int:
                 got[got.find("<section") :][:300],
             )
 
-            # V2k: the correction click made as the new preview appears (pictures still loading, 300 ms latency): a plain
-            # mouse click at the second text's place, 300 ms after the redraw began — the words go there
+            # V2l: the correction made as a person presses (the button down for 100 ms) while the waiting version is being
+            # drawn: the press starts on the preview shown and may end after the new one has taken its place (pictures
+            # loading, slow network). It is acted on where it started: the words go to the text pressed last
             ez_html = (
                 '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>그림 덱</title></head><body>\n'
                 '<section id="a"><h2>첫 장</h2><p>첫 본문</p><img src="img/a.png" width="40"></section>\n'
@@ -1729,58 +1733,212 @@ def main() -> int:
                 z.writestr("deck/index.html", ez_html)
                 z.writestr("deck/img/a.png", PNG_RED)
                 z.writestr("deck/img/b.png", PNG_RED)
-            doc_ez, frame = upload(ez_file)
 
-            def ez_source():
-                return page.evaluate(
-                    "async (doc) => (await (await fetch(`/docs/${doc}/source`)).json()).text", doc_ez
+            def latency(ms):
+                cdp.send(
+                    "Network.emulateNetworkConditions",
+                    {"offline": False, "latency": ms, "downloadThroughput": -1, "uploadThroughput": -1},
                 )
 
-            box_b = frame.locator("#b h2").bounding_box()
-            frame.locator("#b p").click()
+            def text_of(doc):  # (a zip downloads as a zip: the HTML in it, as the HTML tab has it)
+                return page.evaluate(
+                    "async (doc) => (await (await fetch(`/docs/${doc}/source`)).json()).text", doc
+                )
+
+            for lat, after in ((100, 50), (300, 250)):
+                doc_ez, frame = upload(ez_file)
+                box_b = frame.locator("#b h2").bounding_box()
+                frame.locator("#b p").click()
+                page.keyboard.press("End")
+                page.keyboard.type("?")
+                now = text_of(doc_ez)
+                ke, ee = next(
+                    (k, e)
+                    for k, e in enumerate(hd.elements(now))
+                    if e.tag == "h2" and "첫 장" in now[e.start : e.end]
+                )
+                page.evaluate(
+                    "async ([doc, k, key]) => fetch(`/docs/${doc}/block`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({k, key, new: '첫 장 (F 탭)'})})",
+                    [doc_ez, ke, ee.key],
+                )
+                page.wait_for_timeout(600)
+                latency(lat)
+                box_a = frame.locator("#a p").bounding_box()
+                # the wrong one (a plain mouse click: a locator's click would wait for the preview it starts loading)
+                page.mouse.click(box_a["x"] + 20, box_a["y"] + box_a["height"] / 2)
+                page.wait_for_function("() => !!document.querySelector('iframe[data-frame-next]')", polling=5, timeout=15000)
+                page.wait_for_timeout(after)  # the new version is loading behind the preview shown
+                page.mouse.move(box_b["x"] + 30, box_b["y"] + box_b["height"] / 2)
+                page.mouse.down()  # no waiting for anything: a person's press
+                page.wait_for_timeout(100)
+                page.mouse.up()
+                page.wait_for_timeout(400)
+                page.keyboard.type(" 추가")
+                page.wait_for_timeout(1500 + 8 * lat)
+                latency(0)
+                page.click('[data-cmd="save"]')
+                end = time.time() + 15
+                got = text_of(doc_ez)
+                while "추가" not in got and time.time() < end:
+                    page.wait_for_timeout(250)
+                    got = text_of(doc_ez)
+                check(
+                    f"V2l: a correction pressed for 100 ms while the waiting version is drawn ({lat} ms network): the words go to it",
+                    # (at the place pressed, in the title of the second slide; nothing in the first)
+                    re.search(r'<section id="b"><h2>[^<]*추가[^<]*</h2>', got) is not None
+                    and "추가" not in got[got.find('id="a"') : got.find('id="b"')],
+                    got[got.find("<section") :][:240],
+                )
+
+            # V2l: a version from elsewhere that arrives while this page's own save is on its way (another tab copies the
+            # first slide right after 저장, moving every number after it): the element picked stays the one picked
+            race_html = (
+                '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>경주</title></head><body>\n'
+                + "".join(
+                    f'<section id="r{i}"><h2>{n} 장</h2><p>{n} 본문</p></section>\n'
+                    for i, n in enumerate(("첫째", "둘째", "셋째", "넷째"), 1)
+                )
+                + "</body></html>\n"
+            )
+            race_file = Path(data) / "race.html"
+            race_file.write_text(race_html, encoding="utf-8")
+            doc_rc, frame = upload(race_file)
+            frame.locator("#r4 h2").click()
             page.keyboard.press("End")
-            page.keyboard.type("?")
-            now = ez_source()
-            ke, ee = next(
-                (k, e)
-                for k, e in enumerate(hd.elements(now))
-                if e.tag == "h2" and "첫 장" in now[e.start : e.end]
+            page.keyboard.type(" 둘")
+            page.wait_for_timeout(300)
+            now = source(doc_rc)
+            k1, e1 = next(
+                (k, e) for k, e in enumerate(hd.elements(now)) if e.tag == "section" and 'id="r1"' in now[e.start : e.end]
             )
-            page.evaluate(
-                "async ([doc, k, key]) => fetch(`/docs/${doc}/block`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({k, key, new: '첫 장 (F 탭)'})})",
-                [doc_ez, ke, ee.key],
-            )
-            page.wait_for_timeout(600)
-            cdp.send(
-                "Network.emulateNetworkConditions",
-                {"offline": False, "latency": 300, "downloadThroughput": -1, "uploadThroughput": -1},
-            )
-            old_src = page.locator("iframe[data-frame]").get_attribute("src")
-            frame.locator("#a p").click()  # the wrong one
-            page.wait_for_function(
-                "(old) => document.querySelector('iframe[data-frame]').getAttribute('src') !== old",
-                arg=old_src,
-                timeout=15000,
-            )
-            page.wait_for_timeout(300)  # the new preview is just appearing
-            page.mouse.click(
-                box_b["x"] + 30, box_b["y"] + box_b["height"] / 2
-            )  # no waiting for it: a person's click
-            page.wait_for_timeout(400)
-            page.keyboard.type(" 추가")
-            page.wait_for_timeout(2500)
-            cdp.send(
-                "Network.emulateNetworkConditions",
-                {"offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1},
-            )
+            latency(100)
             page.click('[data-cmd="save"]')
-            page.wait_for_timeout(1500)
-            got = ez_source()
+            page.wait_for_timeout(30)
+            other = urllib.request.Request(  # another tab (its own connection, not slowed)
+                f"{base}/docs/{doc_rc}/element",
+                data=json.dumps({"k": k1, "key": e1.key, "op": "dup"}).encode(),
+                method="POST",
+                headers={"Content-Type": "application/json", "Origin": base},
+            )
+            urllib.request.urlopen(other, timeout=10).read()
+            page.wait_for_timeout(3000)
+            latency(0)
+            frame = page.locator("iframe[data-frame]").content_frame
+            got = source(doc_rc)
+            panel = page.locator("[data-picked-text]").inner_text() if page.locator("[data-picked]").is_visible() else ""
+            outlined = frame.locator(".hpe-sel").all_inner_texts()
             check(
-                "V2k: a correction click made as the new preview appears (pictures loading, slow network): the words go to it",
-                "추가" in got[got.find('id="b"') :][:80]
-                and "추가" not in got[got.find('id="a"') : got.find('id="b"')],
-                got[got.find("<section") :][:240],
+                "V2l: a version from elsewhere during this page's save: after the redraw the picked element is still the one picked",
+                got.count('id="r1"') == 2 and "넷째 장 둘" in panel and outlined == ["넷째 장 둘"],
+                f"{panel!r} {outlined}",
+            )
+
+            # V2l: a document whose picture takes long: the preview is shown when ready (2.5 s at most), never before —
+            # a click made where the text will be, then the chat box: every word stays in the chat box
+            import http.server
+            import threading
+
+            class SlowPicture(http.server.BaseHTTPRequestHandler):
+                def do_GET(self):  # noqa: N802
+                    time.sleep(6)
+                    try:
+                        self.send_response(200)
+                        self.send_header("Content-Type", "image/png")
+                        self.send_header("Content-Length", str(len(PNG_RED)))
+                        self.end_headers()
+                        self.wfile.write(PNG_RED)
+                    except OSError:
+                        pass
+
+                def log_message(self, *a):
+                    pass
+
+            slow = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SlowPicture)
+            threading.Thread(target=slow.serve_forever, daemon=True).start()
+            slow_file = Path(data) / "slow.html"
+            slow_file.write_text(
+                '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>느린 그림</title></head><body>\n'
+                f'<section><h2>첫째 장</h2><img src="http://127.0.0.1:{slow.server_port}/p.png" width="80" height="30"></section>\n'
+                '<section><h2>둘째 장</h2><p id="typing">여기에 쓴다</p></section>\n</body></html>\n',
+                encoding="utf-8",
+            )
+            page.goto(base + "/")
+            page.set_input_files("input[type=file]", str(slow_file))
+            page.wait_for_url("**/docs/*", wait_until="commit")
+            doc_sl = page.url.rsplit("/", 1)[1]
+            t_open = time.time()
+            frame = page.locator("iframe[data-frame]").content_frame
+            frame.locator("#typing").wait_for(state="attached", timeout=15000)
+            hidden_first = page.locator("iframe[data-frame]").get_attribute("inert") is not None
+            tb = frame.locator("#typing").bounding_box()
+            page.mouse.click(tb["x"] + 40, tb["y"] + tb["height"] / 2)  # where the text will be
+            page.wait_for_timeout(300)
+            page.locator("#ask-text").click()
+            question = "둘째 장 제목을 바꿔 줘"
+            for ch in question:
+                page.keyboard.insert_text(ch)
+                page.wait_for_timeout(250)
+            expect(page.locator("iframe[data-frame][data-ready]")).to_be_attached(timeout=15000)
+            t_ready = time.time() - t_open
+            page.wait_for_timeout(800)
+            got = source(doc_sl)
+            check(
+                "V2l: a slow picture: the preview shows once ready (not before, at most ~2.5 s), a click before then opens nothing and the chat box keeps every word",
+                hidden_first
+                and t_ready < 5
+                and page.locator("#ask-text").input_value() == question
+                and frame.locator(".hpe-editing").count() == 0
+                and got == slow_file.read_text(encoding="utf-8"),
+                f"inert at first={hidden_first} ready after {t_ready:.1f}s chat={page.locator('#ask-text').input_value()!r}",
+            )
+            page.locator("#ask-text").fill("")
+            frame.locator("#typing").click()
+            page.keyboard.press("End")
+            page.keyboard.type("!")
+            page.click('[data-cmd="save"]')
+            got = wait_source(doc_sl, lambda t: "쓴다!" in t, "V2l-B2")
+            check("V2l: and once shown, before the picture has come, it is edited as usual", "<p id=\"typing\">여기에 쓴다!</p>" in got)
+            slow.shutdown()
+
+            # V2l: a text opened by a click (nothing typed yet) when another tab's version arrives: it opens again in the new
+            # version with the caret where it was, and the words typed meanwhile go there
+            carry_html = (
+                '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>이어 쓰기</title></head><body>\n'
+                '<section id="ca"><h2>첫 장</h2><p>첫 본문입니다</p></section>\n'
+                '<section id="cb"><h2>둘째 장</h2><p>둘째 본문입니다 여기까지</p></section>\n</body></html>\n'
+            )
+            carry_file = Path(data) / "carry.html"
+            carry_file.write_text(carry_html, encoding="utf-8")
+            doc_cy, frame = upload(carry_file)
+            pb = frame.locator("#cb p").bounding_box()
+            page.mouse.click(pb["x"] + 40, pb["y"] + pb["height"] / 2)  # inside the words
+            page.wait_for_timeout(400)
+            now = source(doc_cy)
+            kc, ec = next(
+                (k, e) for k, e in enumerate(hd.elements(now)) if e.tag == "h2" and "첫 장" in now[e.start : e.end]
+            )
+            other = urllib.request.Request(
+                f"{base}/docs/{doc_cy}/block",
+                data=json.dumps({"k": kc, "key": ec.key, "new": "첫 장 (G 탭)"}).encode(),
+                method="POST",
+                headers={"Content-Type": "application/json", "Origin": base},
+            )
+            urllib.request.urlopen(other, timeout=10).read()
+            for ch in " 추가":
+                page.keyboard.insert_text(ch)
+                page.wait_for_timeout(110)
+            page.wait_for_timeout(800)
+            page.click('[data-cmd="save"]')
+            got = wait_source(doc_cy, lambda t: "추가" in t, "V2l-carry")
+            line_b = next((ln for ln in got.splitlines() if 'id="cb"' in ln), "")
+            check(
+                "V2l: a text only opened when another tab's version arrives opens again there, caret in place: the words go where it was",
+                "첫 장 (G 탭)" in got
+                and "추가" in line_b
+                and "<p>둘째 본문입니다 여기까지 추가</p>" not in line_b
+                and "<p> 추가" not in line_b
+                and frame.locator("#ca h2").inner_text() == "첫 장 (G 탭)",
+                line_b,
             )
 
             # two formats in a row on the same words (back on the slides document)

@@ -14,8 +14,8 @@
   var FR = S.frags || [];
   var EL = S.elems || [];
   var root = document.documentElement;
-  // editing is on from the first moment when the page draws this for the 편집 tab (?mode=edit): a click made as soon
-  // as the preview appears is not lost while the page has not said so yet
+  // editing is on from the start when the page draws this for the 편집 tab (?mode=edit); the page shows this preview
+  // only once it is ready (until then it stays out of sight and out of reach, the previous one still in its place)
   var editMode = /[?&]mode=edit(&|$)/.test(location.search);
   var userActed = false; // the person clicked here: a text the page meant to open for them does not override that
   var selected = null;
@@ -57,6 +57,7 @@
   // screen already shows it), and a save may add elements (Enter) or remove some: every save answers where the
   // block is now and how far the numbers after it moved, so picks are told in the server's current numbering.
   var shifts = []; // {from, by}, in order
+  var numV = S.v; // the server's version these numbers are told in (this preview's, or the one its last save made)
   var known = new Map(); // element -> {k, key, src}: blocks saved since this version was drawn
   function curK(stampK) {
     var k = stampK;
@@ -121,7 +122,7 @@
       link: around ? around.getAttribute("href") || "" : "",
     };
     var cell = el.closest ? el.closest("td,th") : null; // in a table cell: the table's rows and columns can be changed
-    return { k: id.k, key: id.key, tag: el.tagName.toLowerCase(), text: text.slice(0, 80), img: el.tagName === "IMG", path: path.slice(-8), props: props, cell: !!cell };
+    return { k: id.k, key: id.key, v: numV, tag: el.tagName.toLowerCase(), text: text.slice(0, 80), img: el.tagName === "IMG", path: path.slice(-8), props: props, cell: !!cell };
   }
 
   function select(el, quiet, byPage) {
@@ -150,6 +151,7 @@
   // there (a click here asks for it again — the last click wins)
   var closing = false;
   var aheadMark = null; // where text handed over by the page goes (letters from the start of the open text)
+  var pressing = false; // a mouse button is down here: a version made elsewhere waits until it is up (the click lands here)
   function busy() {
     return !!(inflight || queue.length);
   }
@@ -162,7 +164,7 @@
     // typing session is going on: a version made elsewhere waits. A text that is only open (clicked, nothing typed)
     // is neither: a new version is drawn at once (the caret closes), and leaving does not ask.
     var on = !!(editing && changed(editing)) || busy();
-    var hold = on || !!(editing && session) || !!pendingReopen;
+    var hold = on || !!(editing && session) || !!pendingReopen || pressing;
     if (on !== lastDirty || hold !== lastHold) {
       lastDirty = on;
       lastHold = hold;
@@ -198,6 +200,7 @@
     var job = inflight.job;
     inflight = null;
     if (!m.ok) return broken(m.error, job.text ? job.text() : "");
+    if (m.d && typeof m.d.v === "number") numV = m.d.v;
     try {
       job.done(m.d || {});
     } catch (e) {
@@ -473,17 +476,18 @@
     }
     if (selected === Y || selected === e.el) select(X);
   }
-  function reopenLater(el, at) {
+  function reopenLater(el, at, pick) {
     // a version made elsewhere is waiting: what was typed is saved, the version is drawn, and this text opens in it
     // (where the person clicked) — so it is typed into as it is now, not as it was. The text is named by its number in
     // a version the server has (the one this preview was drawn from, or the one this page's save of it made): the
     // server finds where it went in the newest version, or says it is gone. Keys typed meanwhile are caught by the page.
+    // (pick: not a text — a picture, a box — picked there, nothing opened)
     pendingReopen = el;
     closing = true; // until this preview is replaced (or the page says no new version is coming)
     userActed = true;
     if (editing) closeText(true, true);
     session = false;
-    say("reopen-start", {});
+    say("reopen-start", { pick: !!pick });
     tellWhereNow();
     select(el, true);
     whenIdle(function () {
@@ -493,7 +497,7 @@
         ? { k: kn.k, key: kn.key, v: kn.v }
         : mark != null ? { k: +mark, key: (EL[+mark] || {}).key, v: S.v } : null;
       // (ofV: the version that number and fingerprint belong to — every message's own v is this preview's version)
-      say("reopen", { k: id ? id.k : null, key: id ? id.key : null, ofV: id ? id.v : null, at: at });
+      say("reopen", { k: id ? id.k : null, key: id ? id.key : null, ofV: id ? id.v : null, at: at, pick: !!pick });
       pendingReopen = null;
       tellDirty();
     });
@@ -637,6 +641,7 @@
         bold: q("bold"), italic: q("italic"), underline: q("underline"), strike: q("strikeThrough"),
         link: !!(link && el.contains(link)),
         retag: RETAG.indexOf(el.tagName.toLowerCase()) >= 0,
+        chars: caretChars(el), // (where the caret is: a text carried over to a newer version opens there again)
       });
     });
   }
@@ -658,8 +663,52 @@
   );
 
   // ── pointer and keys, in hand-editing mode only ────────────────────
+  // While a version made elsewhere waits, or while this preview is being replaced, the press itself moves on, not the
+  // click that ends it: the release may come on the new preview (or nowhere), and keys typed right after the press go
+  // to the page, which keeps them for the text being opened. Any press holds a version made elsewhere back until the
+  // button is up, so the click that ends it lands in the preview it started in.
+  var pressActed = false; // this press was acted on: the click that ends it is not
+  var pressTimer = null;
+  function pressDone() {
+    clearTimeout(pressTimer);
+    if (!pressing) return;
+    pressing = false;
+    setTimeout(tellDirty, 0); // (after the click is handled)
+  }
+  addEventListener(
+    "mousedown",
+    function (ev) {
+      pressActed = false;
+      if (!editMode || ev.button !== 0) return;
+      pressing = true;
+      clearTimeout(pressTimer);
+      pressTimer = setTimeout(pressDone, 1500); // (a release this preview never hears)
+      tellDirty();
+      if (!(waiting || closing)) return;
+      var t = ev.target;
+      if (editing && editing.el.contains(t) && t.tagName !== "IMG") return; // moving the caret in the open text
+      var block = t.tagName === "IMG" ? null : textBlock(t);
+      var el = block || (closing ? stampOf(t, "data-hpe-e") : null); // (a picture while a version waits: picked on click)
+      if (!el) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      pressActed = true;
+      say("clicked", {}); // at once: an action pressed before this stops rather than hit what is pressed now
+      var r = el.getBoundingClientRect();
+      reopenLater(el, { dx: ev.clientX - r.left, dy: ev.clientY - r.top }, !block);
+    },
+    true
+  );
+  addEventListener("mouseup", pressDone, true);
+  addEventListener("blur", pressDone);
   function onClick(ev) {
       if (!editMode) return;
+      if (pressActed) {
+        pressActed = false; // (acted on when pressed)
+        ev.preventDefault();
+        ev.stopPropagation();
+        return;
+      }
       var t = ev.target;
       if (editing && editing.el.contains(t) && t.tagName !== "IMG") return; // moving the caret
       userActed = true;
@@ -685,16 +734,6 @@
       select(stampOf(t, "data-hpe-e"));
   }
   document.addEventListener("click", onClick, true);
-  function replayEarly() {
-    // a click made before the preview had loaded (it had just appeared): it is the person's click, acted on now that
-    // the layout is the one they saw
-    window.__HPE_READY__ = true;
-    var early = window.__HPE_EARLY__;
-    window.__HPE_EARLY__ = null;
-    if (!early) return;
-    var at = document.elementFromPoint(early.x, early.y);
-    if (at) onClick({ target: at, clientX: early.x, clientY: early.y, preventDefault: function () {}, stopPropagation: function () {} });
-  }
   // right-click: the menu (속성 · 위로 · 아래로 · …) for the element under the pointer — in a text, its block (or a link)
   document.addEventListener(
     "contextmenu",
@@ -788,6 +827,14 @@
         return;
       }
       if (!editMode) return;
+      if ((pendingReopen || closing) && ev.key && ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.isComposing) {
+        // a key that reached this preview just after a press here, before the page took the keyboard: the page keeps
+        // it, in front of what it gets itself, for the text being opened
+        ev.preventDefault();
+        ev.stopPropagation();
+        say("ahead", { text: ev.key });
+        return;
+      }
       var u2 = undoKey(ev);
       if (u2) {
         ev.preventDefault();
@@ -1064,6 +1111,14 @@
         tellDirty();
       }
       aheadMark = null;
+    } else if (m.kind === "place") {
+      // the person scrolled the preview this one replaced while this one was loading: the place they went to
+      if (m.scroll && typeof m.scroll === "object") {
+        S.scroll = m.scroll;
+        moved = false;
+        restore();
+        [150, 400].forEach(function (ms) { setTimeout(restore, ms); });
+      }
     } else if (m.kind === "closing") {
       closing = m.on !== false;
     } else if (m.kind === "waiting") {
@@ -1096,6 +1151,10 @@
         // (where a click place cannot be used, the caret goes to the end: words are added, not put in front)
         var where = (m.at && m.at.where) || (m.at ? "end" : "start");
         if (first && !editing && openText(first, px, py, where, false, true)) {
+          if (m.at && typeof m.at.chars === "number") {
+            caretTo(first, Math.max(0, Math.min(m.at.chars, first.textContent.length)));
+            aheadMark = caretChars(first);
+          }
           el = first;
           say("opened", {});
         }
@@ -1105,17 +1164,26 @@
     }
   });
 
+  var isReady = false;
   function ready() {
+    if (isReady) {
+      restore(); // (loading finished after the preview was shown: pictures may have moved things)
+      return;
+    }
+    isReady = true;
     restore();
     requestAnimationFrame(restore);
     [150, 400, 800, 1300, 2000].forEach(function (ms) { setTimeout(restore, ms); });
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { requestAnimationFrame(restore); });
-    replayEarly();
-    // (a person may already be typing: the page learns the state as it is, not as it was when drawing began)
     say("ready", { fonts: S.fonts || [], dirty: lastDirty, hold: lastHold, open: !!editing });
     setTimeout(report, 900);
     setTimeout(report, 2500);
   }
   if (document.readyState === "complete") ready();
-  else addEventListener("load", ready);
+  else {
+    addEventListener("load", ready);
+    // shown when loaded, or after 2.5 s: a picture or a font that takes long (or never comes) does not keep the
+    // preview out of sight
+    setTimeout(ready, 2500);
+  }
 })();

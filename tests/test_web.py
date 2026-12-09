@@ -1,5 +1,6 @@
 import codecs
 import io
+import re
 import time
 import zipfile
 from pathlib import Path
@@ -69,6 +70,8 @@ def test_pages_and_state(client):
     doc = r.headers["location"].rsplit("/", 1)[1]
     page = client.get(f"/docs/{doc}").text
     assert f'src="/docs/{doc}/view/cardnews.html?v=0&amp;mode=edit"' in page and 'sandbox="allow-scripts' in page
+    # the first preview is out of sight and out of reach (inert) until it is ready; the page shows it then
+    assert re.search(r'<iframe class="frame"[^>]*data-frame inert>', page) and "data-frames-wait" in page
     state = client.get(f"/docs/{doc}/state").json()
     assert state["missing"] == ["img/night.jpg"] and state["v"] == 0 and state["encoding"] == "UTF-8"
     assert doc in client.get("/").text
