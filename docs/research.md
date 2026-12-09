@@ -78,6 +78,25 @@
 
 그래서 편집기 라이브러리를 들여오지 않고, 원본의 그 자리에만 쓰는 이 저장소의 엔진 위에 화면을 넓혔습니다. 어느 라이브러리를 붙여도 바이트 보존, 스크립트가 도는 카드 덱(차트·각주), CRLF·EUC-KR 중 하나 이상이 깨졌습니다.
 
+### 기능 비교 — 분야의 표준과 이 서비스
+
+같은 점검표로 본 편집기들이 무엇을 가졌는지와, 이 서비스가 그것을 어떻게 갖췄는지입니다. "가진 편집기"는 공식 문서·강좌로, GrapesJS·Froala·Interactive 는 직접 띄워서도 확인했습니다.
+
+| 기능 | 가진 편집기 | 이 서비스 |
+|---|---|---|
+| 편집 / 코드 / 미리보기 보기 | 나모(탭), Dreamweaver(Design/Code/Live), Pinegrow, Froala, CKEditor, GrapesJS | 편집·HTML·미리보기 탭. HTML 탭은 바뀐 줄만 원본에 적용(Froala·Interactive 는 코드 보기를 켰다 끄기만 해도 문서 전체를 다시 씀) |
+| 글 서식 도구 모음 | 나모, TinyMCE, CKEditor, Froala, Dreamweaver | 문단 형식·글꼴(문서가 가진 서체)·상대 크기·굵게·기울임·밑줄·취소선·글자색·배경색·링크·서식 지우기·정렬. 들여쓰기·목록 중첩은 대화로 |
+| 고른 요소에 맞춰 바뀌는 속성 칸 | 나모 속성 대화상자, Dreamweaver Property Inspector, Froala 종류별 팝업, Pinegrow, Webflow, Bootstrap Studio | 종류별 속성(정렬·색·줄 간격·여백 / 그림 너비·높이·대체 글·링크 / 링크 주소 / 목록 종류 / 칸 세로 정렬), 오른쪽 클릭·그림 더블클릭으로 열림 |
+| 부모 고르기·태그 경로 | Dreamweaver tag selector, Pinegrow, Interactive breadcrumb, GrapesJS | 경로 막대(`body › section.card › h2`) |
+| 그림·표·목록·가로줄 넣기 | 공통(나모 삽입·표 메뉴) | 삽입 메뉴(고른 요소 뒤에) |
+| 표 행·열 넣기·지우기 | 나모, TinyMCE, CKEditor, Froala, Dreamweaver, Interactive | 행·열 넣기·지우기. 칸 합치기·나누기는 하지 않음(합쳐진 표는 이유와 함께 거절, 대화로) |
+| 기기 폭 미리보기 | Dreamweaver, Bootstrap Studio, GrapesJS, Interactive, Pinegrow | 전체·태블릿 768·휴대폰 390 |
+| AI 에 고른 요소를 맥락으로 | TinyMCE, CKEditor, Bootstrap Studio, Pinegrow, GrapesJS Studio | 고른 요소가 요청에 실림("이거") |
+| AI 가 고치는 방식 | Pinegrow(요소만 바꾸는 도구 — 다시 쓰기보다 빠르고 출력이 적다고 문서가 밝힘), GrapesJS Studio(컴포넌트 도구 호출, 고른 것은 모델이 다시 씀) | 정확히 한 곳의 글 → 새 글 도구(위 실측) |
+| AI 변경 보여 주기 | CKEditor(변경별 적용·거절), Froala(적용 전 diff), Pinegrow(요소별 전후 창) | Claude 판마다 '바뀐 곳 보기'(전후 줄). 변경별 거절은 되돌리기로 |
+| CSS 규칙·클래스 패널 | Webflow, Pinegrow, Dreamweaver | 없음 — 속성은 그 요소의 인라인 style 에만 씀 |
+| 블록 끌어다 놓기 | GrapesJS, Bootstrap Studio, Webflow | 없음 — 새 페이지 만들기용 |
+
 ### 화면에 가져온 것과 이 저장소의 위치
 
 | 가져온 것 | 어디서 | 이 저장소에서 |
@@ -120,7 +139,7 @@
 
 - claude.ai 채팅의 artifacts 가 내부에서 고칠 때 통째로 다시 쓰는지 부분만 고치는지는 공개 문서에 없었습니다.
 - v0 Design Mode, Lovable 의 요소 고르기가 모델에 정확히 무엇을 보내는지, GrapesJS AI 가 무엇으로 고치는지는 열어 본 글에 없었습니다.
-- 위 도구들을 직접 돌려 보지는 않았고, 코드와 문서를 읽었습니다. Morph 의 정확도·속도 수치는 업체의 주장입니다.
+- 사전 조사(아래 출처 1–10)의 도구들은 직접 돌려 보지 않고 코드와 문서를 읽었습니다(위 시각 편집기 벤치마크의 GrapesJS·Froala·Interactive 는 직접 띄워 쟀습니다). Morph 의 정확도·속도 수치는 업체의 주장입니다.
 
 ## 출처 (모두 2026-12-08 열람)
 

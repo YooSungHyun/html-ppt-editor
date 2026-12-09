@@ -70,6 +70,9 @@ class FakeClient:
                 await self.interrupted.wait()
                 yield ResultMessage("error_during_execution", 1, 1, True, 1, "sess-1", total_cost_usd=0.01)
                 return
+            elif kind == "end":  # a turn that ends with an error result of this subtype
+                yield ResultMessage(step[1], 1, 1, True, 1, "sess-1", total_cost_usd=0.02)
+                return
             elif kind == "result":
                 cost, sid = step[1], step[2] if len(step) > 2 else "sess-1"
                 yield ResultMessage("success", 10, 10, False, 2, sid, total_cost_usd=cost)
@@ -240,6 +243,32 @@ def test_login_error_is_shown_and_the_turn_fails(tmp_path):
     scripts.append([("result", 0.01)])
     _run_turn(agent, doc, "다시")  # a failed document can be sent to again
     assert store.get(doc)["status"] == "idle"
+
+
+def test_a_usage_limit_is_explained_and_the_document_can_be_sent_again(tmp_path):
+    store, doc, agent, scripts, _ = _setup(tmp_path)
+    scripts.append([("error", "rate_limit", "You've hit your usage limit"), ("result", 0.0)])
+    _run_turn(agent, doc, "제목 바꿔줘")
+    errors = [e for e in store.events(doc) if e["type"] == "error"]
+    assert store.get(doc)["status"] == "failed" and "사용 한도에 걸렸습니다" in errors[0]["text"]
+    assert store.current(doc) == CARD
+    scripts.append([("result", 0.01)])
+    _run_turn(agent, doc, "다시")
+    assert store.get(doc)["status"] == "idle"
+
+
+def test_a_turn_stopped_by_the_budget_says_so_and_keeps_its_edits(tmp_path):
+    store, doc, agent, scripts, _ = _setup(tmp_path)
+    scripts.append(
+        [
+            ("tool", "html_edit", {"edits": [{"old": "고맙습니다", "new": "감사합니다"}]}),
+            ("end", "error_max_budget_usd"),
+        ]
+    )
+    _run_turn(agent, doc, "마지막 장 고쳐줘")
+    errors = [e for e in store.events(doc) if e["type"] == "error"]
+    assert "비용 상한" in errors[0]["text"]
+    assert "감사합니다" in store.current(doc) and store.version(store.get(doc)) == 1
 
 
 def test_missing_claude_cli_is_explained(tmp_path):
