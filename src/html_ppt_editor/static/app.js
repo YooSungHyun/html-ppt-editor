@@ -272,11 +272,16 @@
   var frameShown = false; // the first preview has been shown (until then, a newer version simply loads in it instead)
   var scrolledMeanwhile = null; // where the person scrolled the old preview while the new one was loading
   var readyLater = null; // the new preview is ready, but the person is typing in the old one: it waits for them
+  var pickSeqAtDraw = 0; // the clicks counted when this drawing began: a press since then is not undone by a carry-over
+  var swapping = null; // the new preview is ready and the old one has been asked (ping) whether a press is on its way
+  var pingSeq = 0;
   function redraw(again) {
     toFrame({ kind: "closing" }); // a text clicked in the old preview now opens in the new one
     redrawing = true;
     scrolledMeanwhile = null;
     readyLater = null;
+    swapping = null;
+    pickSeqAtDraw = pickSeq;
     // the preview always loads the server's current version; draw it, and let the frame's ready message confirm
     frameV = latestV;
     setLabel(latestV, true);
@@ -285,6 +290,7 @@
       var url = S.frame + "?v=" + v + (tab === "edit" ? "&mode=edit" : "") + (again ? "&r=" + Date.now() : "");
       if (!frameShown) {
         frame.src = url;
+        watchReady(frame, v);
         return;
       }
       if (incoming) incoming.remove(); // (an even newer version came while it loaded)
@@ -298,14 +304,79 @@
       next.src = url;
       frames.appendChild(next);
       incoming = next;
+      watchReady(next, v);
     });
+  }
+  // The new preview is ready. Before it takes the old one's place the old one is asked: its answer comes after any press
+  // already on its way to it, and such a press holds the swap (hold) — so a press made just as the swap happens is
+  // never lost between the two.
+  function readyIncoming(m) {
+    if (hold) {
+      // the person is typing (or pressing) in the preview shown: it stays until they stop, so nothing typed there is lost
+      readyLater = m;
+      showWaiting();
+      return;
+    }
+    var my = { el: incoming, m: m, seq: ++pingSeq };
+    swapping = my;
+    toFrame({ kind: "ping", seq: my.seq });
+    my.timer = setTimeout(function () { finishSwap(my); }, 300); // (an old preview that cannot answer)
+  }
+  function finishSwap(my) {
+    if (swapping !== my || incoming !== my.el) return;
+    clearTimeout(my.timer);
+    swapping = null;
+    if (hold) {
+      readyLater = my.m;
+      showWaiting();
+      return;
+    }
+    var carried = swapIn();
+    onReady(my.m);
+    if (carried) reopen(carried);
+  }
+  // A preview whose bridge never says it is ready (a document that breaks the injected script) is shown anyway after a
+  // while — without hand editing, which needs the bridge; conversation and download still work.
+  var bridgeWarned = false;
+  function watchReady(el, v) {
+    var done = false;
+    function giveUp() {
+      if (done) return;
+      var waiting = el === incoming ? !swapping && !readyLater : el === frame && !frameShown;
+      if (!waiting) {
+        done = true;
+        return;
+      }
+      if (el === incoming && hold) {
+        setTimeout(giveUp, 1000); // (not while the person types in the preview shown)
+        return;
+      }
+      done = true;
+      if (el === incoming) swapIn();
+      frameShown = true;
+      frame.inert = false;
+      var wait = $("[data-frames-wait]");
+      if (wait) wait.remove();
+      redrawing = false;
+      frameDrawnV = v;
+      frameOpen = false;
+      dirty = hold = false;
+      showToolbar();
+      drawn();
+      if (!bridgeWarned) {
+        bridgeWarned = true;
+        flash("이 문서에서는 미리보기의 편집 도구가 돌지 않습니다(문서가 넣은 스크립트를 막는 듯합니다) — 미리보기 위에서 손으로 고칠 수는 없지만, 대화로 고치고 내려받을 수는 있습니다.");
+      }
+    }
+    el.addEventListener("load", function () { setTimeout(giveUp, 3000); }); // loaded, and no word from it 3 s later
+    setTimeout(giveUp, 12000);
   }
   function swapIn() {
     // a text open with the keyboard in it (clicked, nothing typed yet) is not closed under the person's hands: it opens
     // again in the new version, where it went, with the caret where it was — what they type meanwhile is kept
     var old = frame;
     var carry =
-      tab === "edit" && frameOpen && !hold && document.activeElement === old && picked && picked.k != null && typeof picked.v === "number"
+      tab === "edit" && frameOpen && !hold && pickSeq === pickSeqAtDraw && document.activeElement === old && picked && picked.k != null && typeof picked.v === "number"
         ? { k: picked.k, key: picked.key, ofV: picked.v, at: lastChars != null ? { chars: lastChars } : null }
         : null;
     frame = incoming;
@@ -374,22 +445,14 @@
       toFrame({ kind: "select", k: picked.k, key: foreign ? picked.key : null, restore: true });
     } else drawn();
     foreign = false;
+    toFrame({ kind: "shown" }); // (what it measured out of sight — overflow, errors — is told now)
+    if (latestV !== frameV && !hold && !reopening) redraw(false); // (a newer one came while it was being drawn)
   }
   window.addEventListener("message", function (ev) {
     var m = ev.data;
     if (!m || m.hpe !== 1) return;
     if (incoming && ev.source === incoming.contentWindow) {
-      if (m.kind !== "ready") return; // (nothing else is taken from a preview not shown yet)
-      if (hold) {
-        // the person is typing (or pressing) in the preview shown: it stays until they stop, so nothing typed there is
-        // lost with it
-        readyLater = m;
-        showWaiting();
-        return;
-      }
-      var carried = swapIn();
-      onReady(m);
-      if (carried) reopen(carried);
+      if (m.kind === "ready" && !swapping && !readyLater) readyIncoming(m); // (nothing else is taken from it yet)
       return;
     } else if (ev.source !== frame.contentWindow) {
       // only our frame — except a click in the preview just replaced, sent as it went (it is looked for in the new one):
@@ -404,6 +467,8 @@
       setPicked(m.el && m.el.k != null ? m.el : null);
       setOpsBusy(false);
       drawn();
+    } else if (m.kind === "pong") {
+      if (swapping && m.seq === swapping.seq) finishSwap(swapping);
     } else if (m.kind === "clicked") {
       pickSeq++; // the person clicked in the preview (an action pressed before this stops instead of hitting it)
     } else if (m.kind === "editing") {
@@ -425,11 +490,7 @@
         var later = readyLater;
         readyLater = null;
         if (later.v !== latestV) redraw(false);
-        else {
-          var carried2 = swapIn();
-          onReady(later);
-          if (carried2) reopen(carried2);
-        }
+        else readyIncoming(later);
       } else if (!hold && !reopening && latestV !== frameV) redraw(false);
       showWaiting();
     } else if (m.kind === "flushed") {
@@ -585,7 +646,10 @@
       .then(
         function (d) {
           writesInFlight--;
-          if (typeof d.v === "number") mine[d.v] = true;
+          if (typeof d.v === "number") {
+            mine[d.v] = true;
+            if (d.v > latestV) latestV = d.v; // (the server has it now, whether or not its event has come yet)
+          }
           claim();
           return d;
         },
@@ -601,14 +665,14 @@
       .then(function (d) {
         if (typeof d.v === "number") {
           if (typeof d.prev === "number" && d.prev !== frameV) foreign = true; // another version came in between
-          if (d.prev === frameV) {
-            frameV = d.v; // the preview already shows it: no redraw
+          if (d.prev === frameV && !redrawing) {
+            frameV = d.v; // the preview already shows it: no redraw (not so for a newer one being drawn behind it)
             setLabel(d.v, d.changed !== false && d.v !== latestV);
           }
         }
         // the picked element was the block typed in: keep its number and fingerprint as they are now
         var now = d.block || d.head;
-        if (picked && now && m.body.key === picked.key) Object.assign(picked, { k: now.k, key: now.key });
+        if (picked && now && m.body.key === picked.key) Object.assign(picked, { k: now.k, key: now.key, v: d.v });
         toFrame({ kind: "written", id: m.id, ok: true, d: d });
       })
       .catch(function (err) { toFrame({ kind: "written", id: m.id, ok: false, error: err.message }); });
@@ -857,6 +921,7 @@
     });
   });
   try { setWidth(+localStorage.getItem(WIDTH_KEY) || 0); } catch (e) { setWidth(0); }
+  watchReady(frame, S.v); // (the first preview, too)
   function numberLines() {
     var n = sourceText.value.split("\n").length;
     var out = [];

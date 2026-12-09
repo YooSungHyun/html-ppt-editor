@@ -14,6 +14,8 @@
   var FR = S.frags || [];
   var EL = S.elems || [];
   var root = document.documentElement;
+  // the editor page, as the hook at the start of <head> saw it (a document's own global named `parent` cannot hide it)
+  var PAGE = window.__HPE_P__ || window.parent;
   // editing is on from the start when the page draws this for the 편집 tab (?mode=edit); the page shows this preview
   // only once it is ready (until then it stays out of sight and out of reach, the previous one still in its place)
   var editMode = /[?&]mode=edit(&|$)/.test(location.search);
@@ -27,7 +29,7 @@
     data.hpe = 1;
     data.kind = kind;
     data.v = S.v;
-    parent.postMessage(data, "*");
+    PAGE.postMessage(data, "*");
   }
 
   // ── marks ──────────────────────────────────────────────────────────
@@ -485,7 +487,10 @@
     pendingReopen = el;
     closing = true; // until this preview is replaced (or the page says no new version is coming)
     userActed = true;
-    if (editing) closeText(true, true);
+    if (editing) {
+      closeText(true, true);
+      say("editing", { on: false }); // (the page then knows no text is open here: nothing to carry over)
+    }
     session = false;
     say("reopen-start", { pick: !!pick });
     tellWhereNow();
@@ -1064,7 +1069,7 @@
 
   // ── the page talks to us ───────────────────────────────────────────
   addEventListener("message", function (ev) {
-    if (ev.source !== parent || !ev.data || ev.data.hpe !== 1) return;
+    if (ev.source !== PAGE || !ev.data || ev.data.hpe !== 1) return;
     var m = ev.data;
     if (m.kind === "mode") {
       editMode = !!m.on;
@@ -1119,6 +1124,13 @@
         restore();
         [150, 400].forEach(function (ms) { setTimeout(restore, ms); });
       }
+    } else if (m.kind === "ping") {
+      // the page is about to put a newer preview in this one's place: answered after any press already on its way here
+      say("pong", { seq: m.seq });
+    } else if (m.kind === "shown") {
+      // this preview has just been put in place: what it measured while waiting out of sight is told (again)
+      lastReport = "";
+      report();
     } else if (m.kind === "closing") {
       closing = m.on !== false;
     } else if (m.kind === "waiting") {
@@ -1150,7 +1162,10 @@
         // not gone on to something else on the page (the chat box…) — it decides when it hears this
         // (where a click place cannot be used, the caret goes to the end: words are added, not put in front)
         var where = (m.at && m.at.where) || (m.at ? "end" : "start");
+        // a text the page opened here before (for an earlier press) gives way: the last press wins
+        if (first && editing && editing.byPage && editing.el !== first) closeText(true, true);
         if (first && !editing && openText(first, px, py, where, false, true)) {
+          editing.byPage = true;
           if (m.at && typeof m.at.chars === "number") {
             caretTo(first, Math.max(0, Math.min(m.at.chars, first.textContent.length)));
             aheadMark = caretChars(first);

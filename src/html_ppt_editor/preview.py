@@ -11,6 +11,11 @@ What is added to the copy, and only to it:
     localStorage (an opaque origin has none): it starts from what the page saved before the last redraw, so a deck
     that remembers its view mode keeps it;
   * at the end of <body>: the setup for the bridge script and the bridge itself (static/frame.js).
+
+And one thing is turned off in it: a Content-Security-Policy the document sets itself in a <meta> (its http-equiv is
+renamed). Such a policy would block the inline hook and bridge, and the preview would never be ready. The isolation
+does not rest on it: the response's own CSP sandbox and the iframe's sandbox are what keep the document in its box.
+The downloaded file keeps its meta as it is.
 """
 
 import json
@@ -24,8 +29,10 @@ STATIC = Path(__file__).parent / "static"
 
 _HEAD = re.compile(r"<head\b[^>]*>", re.I)
 _BODY_END = re.compile(r"</body\s*>", re.I)
+_CSP_META = re.compile(r"(<meta\b[^>]*?\s)http-equiv(\s*=\s*[\"']?\s*content-security-policy)", re.I)
 
 HOOK = """<script data-hpe>(function(){
+try{Object.defineProperty(window,'__HPE_P__',{value:window.parent});}catch(err){}
 var E=window.__HPE_ERRORS__=[],F=window.__HPE_FAILED__=[];
 addEventListener('error',function(e){var t=e.target;
  if(t&&t!==window&&t.tagName){var u=t.currentSrc||t.src||t.href||'';if(u&&F.indexOf(u)<0&&F.length<20)F.push(String(u).slice(0,300));}
@@ -69,6 +76,7 @@ def frame_html(doc_id: str, src: str, version: int, view: dict | None) -> str:
         f"<script data-hpe>window.__HPE__={_script_safe(json.dumps(setup, ensure_ascii=False))};</script>\n"
         f"<script data-hpe>\n{_script_safe((STATIC / 'frame.js').read_text(encoding='utf-8'))}\n</script>\n"
     )
+    stamped = _CSP_META.sub(r"\1data-hpe-http-equiv\2", stamped)
     head = _HEAD.search(stamped)
     stamped = stamped[: head.end()] + hook + stamped[head.end() :] if head else hook + stamped
     ends = list(_BODY_END.finditer(stamped))

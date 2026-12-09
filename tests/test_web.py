@@ -88,6 +88,23 @@ def test_the_frame_is_sandboxed_and_stamped(client):
     assert client.get(f"/docs/{doc}/view/other.html").status_code == 404
 
 
+def test_a_documents_own_csp_meta_is_off_in_the_preview_only(client):
+    # a page saved from a site may carry its own CSP: it would block the inline hook and bridge (the preview would
+    # never be ready). Off in the preview copy; the download keeps it byte for byte.
+    src = (
+        '<!doctype html><html><head><meta charset="utf-8">'
+        '<meta http-equiv="Content-Security-Policy" content="default-src \'self\' data:; script-src \'self\'">'
+        "<title>CSP</title></head><body><h1>제목</h1><p>본문</p></body></html>"
+    ).encode()
+    doc = _upload(client, "csp.html", src)
+    view = client.get(f"/docs/{doc}/view/csp.html")
+    assert view.headers["content-security-policy"].startswith("sandbox allow-scripts")
+    assert ' http-equiv="Content-Security-Policy"' not in view.text
+    assert 'data-hpe-http-equiv="Content-Security-Policy"' in view.text and "window.__HPE__=" in view.text
+    assert "__HPE_P__" in view.text  # (the page's window, kept where a document's own `parent` cannot hide it)
+    assert client.get(f"/docs/{doc}/download").content == src
+
+
 def test_hand_edit_undo_redo_and_download_bytes(client):
     doc = _upload(client)
     src = CARD.decode()

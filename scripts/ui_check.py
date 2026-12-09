@@ -16,6 +16,7 @@ usage: uv run python scripts/ui_check.py --out .harness/evidence/S10 [--no-claud
 """
 
 import argparse
+import base64
 import io
 import json
 import re
@@ -1840,11 +1841,13 @@ def main() -> int:
 
             class SlowPicture(http.server.BaseHTTPRequestHandler):
                 def do_GET(self):  # noqa: N802
-                    time.sleep(6)
+                    m = re.search(r"[?&]d=([0-9.]+)", self.path)
+                    time.sleep(float(m.group(1)) if m else 6)  # (?d=S: answered after S seconds)
                     try:
                         self.send_response(200)
                         self.send_header("Content-Type", "image/png")
                         self.send_header("Content-Length", str(len(PNG_RED)))
+                        self.send_header("Cache-Control", "no-store")
                         self.end_headers()
                         self.wfile.write(PNG_RED)
                     except OSError:
@@ -1898,6 +1901,137 @@ def main() -> int:
             page.click('[data-cmd="save"]')
             got = wait_source(doc_sl, lambda t: "쓴다!" in t, "V2l-B2")
             check("V2l: and once shown, before the picture has come, it is edited as usual", "<p id=\"typing\">여기에 쓴다!</p>" in got)
+
+            # V2m: the person has a text open; another tab's version loads behind (a slow picture) and meanwhile they
+            # press a picture to pick it: after the swap the picture is picked (not the text again), and 삭제 removes it
+            def other_tab(doc, path, body):
+                req = urllib.request.Request(
+                    f"{base}/docs/{doc}/{path}",
+                    data=json.dumps(body).encode(),
+                    method="POST",
+                    headers={"Content-Type": "application/json", "Origin": base},
+                )
+                return json.loads(urllib.request.urlopen(req, timeout=10).read())
+
+            def press(box, hold_ms=90):
+                page.mouse.move(box["x"] + min(30, box["width"] / 2), box["y"] + box["height"] / 2)
+                page.mouse.down()
+                page.wait_for_timeout(hold_ms)
+                page.mouse.up()
+
+            def wait_next(timeout=10000):  # the next version's preview appears behind (polled in the page: it may be brief)
+                page.wait_for_function(
+                    "() => !!document.querySelector('iframe[data-frame-next]')", polling=5, timeout=timeout
+                )
+
+            def wait_swap(timeout=15000):
+                page.wait_for_function(
+                    "() => !document.querySelector('iframe[data-frame-next]')", polling=5, timeout=timeout
+                )
+
+            pc_file = Path(data) / "pick-carry.html"
+            pc_file.write_text(
+                '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>고르기</title></head><body>\n'
+                f'<section id="pa"><h2>첫째 장</h2><img src="http://127.0.0.1:{slow.server_port}/p.png?d=1.5" width="60" height="20" alt="느린"></section>\n'
+                '<section id="pb"><h2>둘째 장</h2><p id="pt">열어 둘 글</p>'
+                f'<img id="pic" src="data:image/png;base64,{base64.b64encode(PNG_RED).decode()}" width="60" height="40" alt="점"></section>\n</body></html>\n',
+                encoding="utf-8",
+            )
+            doc_pc, frame = upload(pc_file)
+            page.wait_for_timeout(1500)
+            frame.locator("#pt").click()  # open, nothing typed
+            page.wait_for_timeout(300)
+            now = source(doc_pc)
+            kh, eh = next((k, e) for k, e in enumerate(hd.elements(now)) if e.tag == "h2" and "첫째 장" in now[e.start : e.end])
+            other_tab(doc_pc, "block", {"k": kh, "key": eh.key, "new": "첫째 장 (H 탭)"})
+            wait_next()
+            press(frame.locator("#pic").bounding_box())
+            wait_swap()
+            page.wait_for_timeout(800)
+            frame = page.locator("iframe[data-frame]").content_frame
+            tag_now = page.locator("[data-picked-tag]").inner_text()
+            open_now = frame.locator(".hpe-editing").count()
+            page.click('[data-op="del"]')
+            got = wait_source(doc_pc, lambda t: 'id="pic"' not in t, "V2m-N1")
+            check(
+                "V2m: a picture pressed while a version loads behind an open text is the one picked; 삭제 removes it, not the text",
+                tag_now == "<img>" and open_now == 0 and 'id="pic"' not in got and "열어 둘 글" in got and "(H 탭)" in got,
+                f"{tag_now} open={open_now} pic_left={'id=\"pic\"' in got}",
+            )
+
+            # V2m: a correction pressed (100 ms) just before the new preview takes the old one's place — the moment is
+            # measured first (a slow picture makes it steady); the words go to the text pressed last
+            sw_file = Path(data) / "swap.html"
+            sw_file.write_text(
+                '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>바꿈</title></head><body>\n'
+                f'<section id="s1"><h2>첫째 장</h2><img src="http://127.0.0.1:{slow.server_port}/p.png?d=0.8" width="60" height="20" alt="느린"></section>\n'
+                '<section id="s2"><h2>둘째 장</h2><p>둘째 본문</p></section>\n'
+                '<section id="s3"><h2>셋째 장</h2><p>셋째 본문</p></section>\n'
+                '<section id="s4"><h2>넷째 장</h2><p id="sw">여기에 쓴다</p></section>\n</body></html>\n',
+                encoding="utf-8",
+            )
+            sw_ok = []
+            for _ in range(3):
+                doc_sw, frame = upload(sw_file)
+                page.wait_for_timeout(1200)
+                now = source(doc_sw)
+                k1, e1 = next((k, e) for k, e in enumerate(hd.elements(now)) if e.tag == "h2" and "첫째 장" in now[e.start : e.end])
+                # calibration: another tab's version with nothing open: how long from the next preview appearing to the swap
+                page.evaluate("() => { window.__swapT = null; }")
+                other_tab(doc_sw, "block", {"k": k1, "key": e1.key, "new": "첫째 장 (I)"})
+                wait_next()
+                t0 = page.evaluate("() => performance.now()")
+                wait_swap()
+                took = page.evaluate("() => performance.now()") - t0
+                page.wait_for_timeout(800)
+                frame = page.locator("iframe[data-frame]").content_frame
+                h2b, p3b = frame.locator("#s2 h2").bounding_box(), frame.locator("#s3 p").bounding_box()
+                frame.locator("#sw").click()
+                page.keyboard.press("End")
+                page.keyboard.type(" 하나")
+                now = source(doc_sw)
+                k1, e1 = next((k, e) for k, e in enumerate(hd.elements(now)) if e.tag == "h2" and "첫째 장" in now[e.start : e.end])
+                other_tab(doc_sw, "block", {"k": k1, "key": e1.key, "new": "첫째 장 (J)"})
+                page.wait_for_timeout(500)
+                press(p3b, 60)  # the wrong one (a version waits: it is drawn, and this text looked for in it)
+                wait_next()
+                t1 = page.evaluate("() => performance.now()")
+                page.wait_for_timeout(max(0, int(took) - 30 - int(page.evaluate("() => performance.now()") - t1)))
+                press(h2b, 100)  # corrected, ~30 ms before the swap
+                page.wait_for_timeout(400)
+                page.keyboard.type(" 추가")
+                page.wait_for_timeout(1200)
+                page.click('[data-cmd="save"]')
+                got = wait_source(doc_sw, lambda t: "추가" in t, "V2m-B1")
+                sw_ok.append(
+                    re.search(r'<section id="s2"><h2>[^<]*추가[^<]*</h2>', got) is not None
+                    and "추가" not in got[got.find('id="s3"') : got.find('id="s4"')]
+                )
+            check(
+                "V2m: a correction pressed for 100 ms about 30 ms before the swap: the words go to the text pressed last (3 runs)",
+                all(sw_ok),
+                str(sw_ok),
+            )
+
+            # V2m: a document with its own Content-Security-Policy meta (no inline scripts): shown and editable as any
+            csp_src = (
+                '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8">'
+                "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self' data:; script-src 'self'\">"
+                "<title>CSP</title></head><body>\n<h1>제목</h1>\n<p id=\"cp\">본문</p>\n</body></html>\n"
+            )
+            csp_file = Path(data) / "csp.html"
+            csp_file.write_text(csp_src, encoding="utf-8")
+            doc_cs, frame = upload(csp_file)
+            frame.locator("#cp").click()
+            page.keyboard.press("End")
+            page.keyboard.type(" 고침")
+            page.click('[data-cmd="save"]')
+            got = wait_source(doc_cs, lambda t: "고침" in t, "V2m-N2")
+            check(
+                "V2m: a document with its own CSP meta is shown and edited by hand; its meta is kept in the file",
+                got == csp_src.replace("<p id=\"cp\">본문</p>", "<p id=\"cp\">본문 고침</p>"),
+                got[-160:],
+            )
             slow.shutdown()
 
             # V2l: a text opened by a click (nothing typed yet) when another tab's version arrives: it opens again in the new
