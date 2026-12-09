@@ -87,8 +87,31 @@
         <button class="small" data-op="del">삭제</button>
         <button class="small" data-op="image" hidden>그림 바꾸기</button>
         <button class="small" data-op="insert" title="고른 요소 뒤에 내 PC 의 그림을 넣습니다">그림 넣기</button>
+        <button class="small" data-op="props" title="정렬·색·여백, 그림 크기·대체 글·링크 … (오른쪽 클릭, 그림 더블클릭으로도 엽니다)">속성</button>
         <button class="small quiet" data-op="clear" title="고르지 않은 상태로">고르기 취소</button>
       </div>
+      <form class="props" data-props hidden>
+        <div class="prop" data-for="any"><label for="p-align">정렬</label>
+          <select id="p-align" data-p="text-align"><option value="">기본</option><option value="left">왼쪽</option><option value="center">가운데</option><option value="right">오른쪽</option><option value="justify">양쪽</option></select></div>
+        <div class="prop" data-for="any"><label for="p-color">글자색</label>
+          <input id="p-color" type="color" data-p="color" value="#1f2328"><label class="none"><input type="checkbox" data-none="color"> 없음</label></div>
+        <div class="prop" data-for="any"><label for="p-bg">배경색</label>
+          <input id="p-bg" type="color" data-p="background-color" value="#ffffff"><label class="none"><input type="checkbox" data-none="background-color"> 없음</label></div>
+        <div class="prop" data-for="any"><label for="p-lh">줄 간격</label>
+          <select id="p-lh" data-p="line-height"><option value="">기본</option><option value="1">1.0</option><option value="1.2">1.2</option><option value="1.4">1.4</option><option value="1.6">1.6</option><option value="1.8">1.8</option><option value="2">2.0</option></select></div>
+        <div class="prop" data-for="any"><label for="p-mt">위 여백</label><input id="p-mt" data-p="margin-top" placeholder="기본 (예: 1em, 12px)" size="10">
+          <label for="p-mb">아래</label><input id="p-mb" data-p="margin-bottom" placeholder="기본" size="10"></div>
+        <div class="prop" data-for="img"><label for="p-w">너비</label><input id="p-w" data-p="width" placeholder="예: 50%, 320px" size="10">
+          <label for="p-h">높이</label><input id="p-h" data-p="height" placeholder="auto" size="10"></div>
+        <div class="prop" data-for="img"><label for="p-alt">대체 글</label><input id="p-alt" data-a="alt" placeholder="그림을 설명하는 글"></div>
+        <div class="prop" data-for="img"><label for="p-link">링크</label><input id="p-link" data-link placeholder="https://… (비우면 링크 없음)"></div>
+        <div class="prop" data-for="a"><label for="p-href">주소</label><input id="p-href" data-a="href" placeholder="https://…, #자리, 상대 경로"></div>
+        <div class="prop" data-for="list"><label for="p-list">종류</label>
+          <select id="p-list" data-tag><option value="ul">글머리 목록</option><option value="ol">번호 목록</option></select></div>
+        <div class="prop" data-for="cell"><label for="p-va">세로 정렬</label>
+          <select id="p-va" data-p="vertical-align"><option value="">기본</option><option value="top">위</option><option value="middle">가운데</option><option value="bottom">아래</option></select></div>
+        <div class="prop-actions"><button type="button" class="small quiet" data-props-close>닫기</button><button type="submit" class="small primary">적용</button></div>
+      </form>
       <p class="picked-note">보내는 요청에 이 요소가 함께 실립니다.</p>
       <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" data-image-file hidden>
     </div>
@@ -106,6 +129,15 @@
       </div>
     </form>
   </aside>
+</div>
+<div class="menu" data-menu role="menu" hidden>
+  <button type="button" role="menuitem" data-menu-do="props">속성…</button>
+  <button type="button" role="menuitem" data-menu-do="up">위로</button>
+  <button type="button" role="menuitem" data-menu-do="down">아래로</button>
+  <button type="button" role="menuitem" data-menu-do="dup">복제</button>
+  <button type="button" role="menuitem" data-menu-do="del">삭제</button>
+  <button type="button" role="menuitem" data-menu-do="image" data-img-only>그림 바꾸기</button>
+  <button type="button" role="menuitem" data-menu-do="ask">Claude 에게 이것 묻기</button>
 </div>
 <script id="boot" type="application/json">{{ s|tojson }}</script>
 <script id="history" type="application/json">{{ events|tojson }}</script>

@@ -357,6 +357,38 @@ def create_app(
         meta, _ = done
         return {"v": store.version(meta), "prev": got["prev"], "block": written(got["w"])}
 
+    @app.post("/docs/{doc_id}/props")
+    async def props(doc_id: str, request: Request):
+        body = await request.json()
+        k, key = body.get("k"), body.get("key")
+        style, attrs, tag, link = (
+            body.get("style") or {},
+            body.get("attrs") or {},
+            body.get("tag"),
+            body.get("link"),
+        )
+        if (
+            not isinstance(k, int)
+            or not isinstance(key, str)
+            or not isinstance(style, dict)
+            or not isinstance(attrs, dict)
+        ):
+            return fail("속성이 올바르지 않습니다.")
+        if not all(isinstance(v, str | None) for v in [*style.values(), *attrs.values(), tag, link]):
+            return fail("속성 값이 올바르지 않습니다.")
+        got: dict = {}
+
+        def change(text: str):
+            out, did, select = htmldoc.set_props(text, k, key, style, attrs, tag or None, link)
+            got["select"] = select
+            return out, [did] if did else []
+
+        done, error = human_change(doc_id, change)
+        if error:
+            return error
+        meta, changed = done
+        return {"changed": changed, "v": store.version(meta), "select": got.get("select")}
+
     @app.post("/docs/{doc_id}/element")
     async def element_op(doc_id: str, request: Request):
         body = await request.json()

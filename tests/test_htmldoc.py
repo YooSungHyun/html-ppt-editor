@@ -672,3 +672,62 @@ def test_the_font_box_lists_fonts_the_css_names_besides_the_ones_it_brings():
         ' h1{font-family:var(--title), serif}</style><p style="font-family: Gowun Dodum">x</p>'
     )
     assert htmldoc.document_fonts(src) == ["Pretendard", "Noto Sans KR", "Malgun Gothic", "Gowun Dodum"]
+
+
+# ── properties (속성): the start (and end) tag only ──
+def test_props_set_single_declarations_and_keep_the_others():
+    src = '<body>\n  <p class="lead" style="--lh:1.4">본문</p>\n</body>'
+    k, e = _el(src, "p")
+    out, did, sel = htmldoc.set_props(
+        src, k, e.key, {"text-align": "center", "line-height": "1.6", "color": "rgb(208, 48, 48)"}
+    )
+    assert (
+        out
+        == '<body>\n  <p class="lead" style="--lh:1.4; text-align: center; line-height: 1.6; color: #d03030">본문</p>\n</body>'
+    )
+    assert sel == k and "정렬 center" in did
+    k, e = _el(out, "p")
+    back, _, _ = htmldoc.set_props(out, k, e.key, {"text-align": None, "line-height": None, "color": None})
+    assert back == src
+    k, e = _el(src, "p")
+    with pytest.raises(htmldoc.DocError, match="줄 간격"):
+        htmldoc.set_props(src, k, e.key, {"line-height": "1; background:url(x)"})
+    with pytest.raises(htmldoc.DocError, match="너비"):
+        htmldoc.set_props(src, k, e.key, {"width": "50%"})  # a paragraph has no width to set here
+
+
+def test_picture_size_alt_and_link_and_a_links_address():
+    src = '<body><p><img src="a.png" alt="옛"></p><p><a href="/x" class="k">글</a></p></body>'
+    k, e = _el(src, "img")
+    out, _, sel = htmldoc.set_props(
+        src, k, e.key, {"width": "50%", "height": "auto"}, {"alt": "새 그림"}, link="https://example.com/"
+    )
+    assert (
+        '<p><a href="https://example.com/"><img src="a.png" alt="새 그림" style="width: 50%; height: auto"></a></p>'
+        in out
+    )
+    assert htmldoc.elements(out)[sel].tag == "img"
+    k2, e2 = _el(out, "img")
+    out2, _, sel2 = htmldoc.set_props(out, k2, e2.key, link="")  # the link taken off, the picture stays
+    assert (
+        '<p><img src="a.png" alt="새 그림" style="width: 50%; height: auto"></p>' in out2
+        and htmldoc.elements(out2)[sel2].tag == "img"
+    )
+    ka, ea = _el(src, "a")
+    with pytest.raises(htmldoc.DocError, match="링크"):
+        htmldoc.set_props(src, ka, ea.key, attrs={"href": "javascript:alert(1)"})
+    out3, _, _ = htmldoc.set_props(src, ka, ea.key, attrs={"href": "#s3"})
+    assert '<a href="#s3" class="k">글</a>' in out3
+
+
+def test_list_kind_and_cell_vertical_alignment():
+    src = '<body><ul class="x"><li>a</li></ul><table><tr><td>b</td></tr></table></body>'
+    k, e = _el(src, "ul")
+    out, _, _ = htmldoc.set_props(src, k, e.key, tag="ol")
+    assert '<ol class="x"><li>a</li></ol>' in out
+    k, e = _el(src, "td")
+    out, _, _ = htmldoc.set_props(src, k, e.key, {"vertical-align": "middle"})
+    assert '<td style="vertical-align: middle">b</td>' in out
+    k, e = _el(src, "li")
+    with pytest.raises(htmldoc.DocError):
+        htmldoc.set_props(src, k, e.key, {"vertical-align": "top"})

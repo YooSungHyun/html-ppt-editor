@@ -285,6 +285,10 @@
       showCaret(m);
     } else if (m.kind === "hint") {
       toolbarNote(String(m.text || ""));
+    } else if (m.kind === "menu") {
+      showMenu(+m.x || 0, +m.y || 0);
+    } else if (m.kind === "props") {
+      openProps();
     } else if (m.kind === "key") {
       if (m.name === "undo") $("[data-undo]").click();
       else if (m.name === "redo") $("[data-redo]").click();
@@ -390,7 +394,10 @@
     toolbar.hidden = tab !== "edit";
     toolbar.querySelectorAll("[data-cmd]").forEach(function (c) { c.disabled = !frameOpen; });
     toolbar.classList.toggle("on", frameOpen);
-    if (!frameOpen) tbNote.textContent = tbNoteText;
+    if (!frameOpen) {
+      tbNote.textContent = tbNoteText;
+      toolbar.querySelectorAll("[aria-pressed]").forEach(function (b) { b.setAttribute("aria-pressed", "false"); });
+    }
   }
   function toolbarNote(t) {
     tbNote.textContent = t;
@@ -612,10 +619,12 @@
     });
   }
   function setPicked(el) {
+    var same = el && picked && el.k === picked.k && el.tag === picked.tag;
     picked = el;
     showPath(el);
     var box = $("[data-picked]");
     box.hidden = !el;
+    if (!el || !same) propsBox.hidden = true;
     if (!el) return;
     $("[data-picked-tag]").textContent = "<" + el.tag + ">";
     $("[data-picked-text]").textContent = el.text || "";
@@ -626,6 +635,7 @@
       var op = b.getAttribute("data-op");
       if (!picked) return;
       if (op === "clear") { setPicked(null); toFrame({ kind: "select", k: null }); return; }
+      if (op === "props") { if (propsBox.hidden) openProps(); else propsBox.hidden = true; return; }
       if (op === "image" || op === "insert") {
         imageMode = op; // swap the picked picture, or put a new one after the picked element
         $("[data-image-file]").click();
@@ -664,6 +674,132 @@
         .catch(function (err) { setOpsBusy(false); flash(err.message); });
     });
   });
+  // ── properties (속성): by kind of element, as Namo's dialogs; only what was changed is sent ──
+  var propsBox = $("[data-props]");
+  var propsWas = null;
+  function kindOf(el) {
+    if (el.tag === "img") return "img";
+    if (el.tag === "a") return "a";
+    if (el.tag === "ul" || el.tag === "ol") return "list";
+    if (el.tag === "td" || el.tag === "th") return "cell";
+    return "any";
+  }
+  function propValues() {
+    var v = { style: {}, attrs: {}, tag: null, link: null };
+    propsBox.querySelectorAll("[data-p]").forEach(function (f) {
+      if (f.closest(".prop").hidden) return;
+      var name = f.getAttribute("data-p");
+      var none = propsBox.querySelector('[data-none="' + name + '"]');
+      v.style[name] = none && none.checked ? "" : f.value.trim();
+    });
+    propsBox.querySelectorAll("[data-a]").forEach(function (f) { if (!f.closest(".prop").hidden) v.attrs[f.getAttribute("data-a")] = f.value; });
+    var tag = propsBox.querySelector("[data-tag]");
+    if (!tag.closest(".prop").hidden) v.tag = tag.value;
+    var link = propsBox.querySelector("[data-link]");
+    if (!link.closest(".prop").hidden) v.link = link.value.trim();
+    return v;
+  }
+  function openProps() {
+    if (!picked) return;
+    var kind = kindOf(picked);
+    var p = picked.props || {};
+    propsBox.querySelectorAll(".prop").forEach(function (row) {
+      var f = row.getAttribute("data-for");
+      row.hidden = !(f === kind || (f === "any" && kind !== "img"));
+    });
+    propsBox.querySelectorAll("[data-p]").forEach(function (f) {
+      var name = f.getAttribute("data-p");
+      var value = p[name] || "";
+      var none = propsBox.querySelector('[data-none="' + name + '"]');
+      if (none) {
+        none.checked = !value;
+        if (value) f.value = value;
+      } else if (f.tagName === "SELECT") {
+        if (value && !Array.prototype.some.call(f.options, function (o) { return o.value === value; })) {
+          var o = document.createElement("option");
+          o.value = o.textContent = value;
+          f.appendChild(o);
+        }
+        f.value = value;
+      } else f.value = value;
+    });
+    propsBox.querySelector('[data-a="alt"]').value = p.alt || "";
+    propsBox.querySelector('[data-a="href"]').value = p.href || "";
+    propsBox.querySelector("[data-link]").value = p.link || "";
+    propsBox.querySelector("[data-tag]").value = picked.tag === "ol" ? "ol" : "ul";
+    propsWas = propValues();
+    propsBox.hidden = false;
+    var first = propsBox.querySelector(".prop:not([hidden]) select, .prop:not([hidden]) input");
+    if (first) first.focus();
+  }
+  propsBox.querySelectorAll('input[type="color"]').forEach(function (f) {
+    f.addEventListener("input", function () {
+      var none = propsBox.querySelector('[data-none="' + f.getAttribute("data-p") + '"]');
+      if (none) none.checked = false; // a colour chosen: no longer 없음
+    });
+  });
+  $("[data-props-close]").addEventListener("click", function () { propsBox.hidden = true; });
+  propsBox.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    if (!picked || !propsWas) return;
+    var now = propValues();
+    var body = { style: {}, attrs: {} };
+    Object.keys(now.style).forEach(function (k) {
+      if (now.style[k] !== propsWas.style[k]) body.style[k] = now.style[k] || null;
+    });
+    Object.keys(now.attrs).forEach(function (k) {
+      if (now.attrs[k] !== propsWas.attrs[k]) body.attrs[k] = now.attrs[k] || null;
+    });
+    if (now.tag && now.tag !== propsWas.tag) body.tag = now.tag;
+    if (now.link !== null && now.link !== propsWas.link) body.link = now.link;
+    if (!Object.keys(body.style).length && !Object.keys(body.attrs).length && !body.tag && body.link == null) {
+      propsBox.hidden = true;
+      return;
+    }
+    setOpsBusy(true);
+    flush(true)
+      .then(function () { return post("/props", Object.assign({ k: picked.k, key: picked.key }, body)); })
+      .then(function (d) {
+        if (typeof d.v === "number") mine[d.v] = true;
+        propsBox.hidden = true;
+        reselect = d.select;
+        if (!d.changed) setOpsBusy(false);
+      })
+      .catch(function (err) { setOpsBusy(false); flash(err.message); });
+  });
+
+  // ── the right-click menu (from the preview) ──
+  var menu = $("[data-menu]");
+  function showMenu(x, y) {
+    if (!picked) return;
+    var r = frame.getBoundingClientRect();
+    menu.querySelector("[data-img-only]").hidden = !picked.img;
+    menu.hidden = false;
+    var left = Math.min(r.left + x, innerWidth - menu.offsetWidth - 8);
+    var top = Math.min(r.top + y, innerHeight - menu.offsetHeight - 8);
+    menu.style.left = Math.max(4, left) + "px";
+    menu.style.top = Math.max(4, top) + "px";
+    menu.querySelector("button").focus();
+  }
+  function hideMenu() { menu.hidden = true; }
+  menu.querySelectorAll("[data-menu-do]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var what = b.getAttribute("data-menu-do");
+      hideMenu();
+      if (what === "props") return openProps();
+      if (what === "ask") {
+        text.focus();
+        if (!text.value) text.placeholder = "이것(<" + (picked ? picked.tag : "") + ">)을 어떻게 고칠까요?";
+        return;
+      }
+      var op = document.querySelector('[data-op="' + what + '"]');
+      if (op) op.click();
+    });
+  });
+  document.addEventListener("mousedown", function (ev) { if (!menu.hidden && !menu.contains(ev.target)) hideMenu(); });
+  document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && !menu.hidden) hideMenu(); });
+  window.addEventListener("blur", hideMenu);
+
   function shrink(file, done) {
     // big photos are made 1600px on the long side (PNG stays PNG, JPEG stays JPEG); GIF and WebP go as they are
     if (!/^image\/(png|jpeg)$/.test(file.type)) return done(file);

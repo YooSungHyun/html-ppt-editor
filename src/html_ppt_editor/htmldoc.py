@@ -794,6 +794,129 @@ def join_blocks(src: str, k: int, key: str, merged: str) -> tuple[str, Written]:
     return out, _written(out, prev.start, before, node.end)  # type: ignore[arg-type]
 
 
+# ── properties of a picked element (Namo's 속성 dialog): only its start (and end) tag changes ──
+_LENGTH = re.compile(r"0|-?\d{1,4}(?:\.\d{1,3})?(?:em|rem|px|%)")
+PROPS: dict[str, tuple[re.Pattern, set[str] | None, str]] = {
+    # property: (allowed value, the tags it is for (None: any), what it is called)
+    "text-align": (re.compile(r"left|center|right|justify"), None, "정렬"),
+    "color": (_COLOR, None, "글자색"),
+    "background-color": (_COLOR, None, "배경색"),
+    "line-height": (re.compile(r"\d(?:\.\d{1,2})?|\d{1,3}(?:\.\d{1,2})?(?:em|px|%)"), None, "줄 간격"),
+    "margin-top": (_LENGTH, None, "위 여백"),
+    "margin-bottom": (_LENGTH, None, "아래 여백"),
+    "width": (re.compile(_LENGTH.pattern + "|auto"), {"img", "video", "svg", "iframe", "table"}, "너비"),
+    "height": (re.compile(_LENGTH.pattern + "|auto"), {"img", "video", "svg", "iframe"}, "높이"),
+    "vertical-align": (re.compile(r"top|middle|bottom"), {"td", "th"}, "세로 정렬"),
+}
+LIST_TAGS = {"ul", "ol"}
+
+
+def set_props(
+    src: str,
+    k: int,
+    key: str,
+    style: dict[str, str | None] | None = None,
+    attrs: dict[str, str | None] | None = None,
+    tag: str | None = None,
+    link: str | None = None,
+) -> tuple[str, str, int | None]:
+    """Change properties of element k → (new source, what was done, its number now). style: single declarations set
+    or removed (None), the others kept as spelled; attrs: a picture's alt, a link's href; tag: a list's kind (ul ↔ ol);
+    link: a picture's link ('' takes it off). Values are checked; nothing else of the source changes."""
+    e = locate_element(src, k, key)
+    nodes = parse(src)
+    node = nodes[e.node]
+    start_tag = src[node.start : node.open_end]
+    end_tag = src[node.close_start : node.end] if node.close_start is not None else ""  # type: ignore[index]
+    said: list[str] = []
+    changes: dict[str, str | None] = {}
+    for prop, value in (style or {}).items():
+        if prop not in PROPS:
+            raise DocError(f"모르는 속성입니다: {prop}")
+        pattern, tags, name = PROPS[prop]
+        if tags is not None and e.tag not in tags:
+            raise DocError(f"<{e.tag}> 에는 {name}을(를) 쓸 수 없습니다.")
+        if value is not None:
+            value = value.strip().lower() if prop != "color" and prop != "background-color" else value.strip()
+            if not pattern.fullmatch(value):
+                raise DocError(f"{name} 값이 올바르지 않습니다: {value[:40]}")
+            if prop in ("color", "background-color"):
+                value = _rgb_hex(value)
+        changes[prop] = value
+        said.append(f"{name} {value if value is not None else '없앰'}")
+    if changes:
+        start_tag = set_style(start_tag, changes)
+    for name, value in (attrs or {}).items():
+        if name == "alt" and e.tag == "img":
+            if value is not None and len(value) > 300:
+                raise DocError("대체 글이 너무 깁니다(300자 이하).")
+            start_tag = set_attr(start_tag, "alt", value)
+            said.append("대체 글")
+        elif name == "href" and e.tag == "a":
+            href = safe_href(value or "")
+            if href is None:
+                raise DocError("쓸 수 없는 링크 주소입니다.")
+            start_tag = set_attr(start_tag, "href", href)
+            said.append(f"주소 {href[:60]}")
+        else:
+            raise DocError(f"<{e.tag}> 의 {name} 은(는) 여기서 바꿀 수 없습니다.")
+    if tag and tag != e.tag:
+        if tag not in LIST_TAGS or e.tag not in LIST_TAGS or not end_tag:
+            raise DocError("목록의 종류(글머리 ↔ 번호)만 바꿀 수 있습니다.")
+        start_tag = re.sub(r"^<[^\s/>]+", "<" + tag, start_tag)
+        end_tag = f"</{tag}>"
+        said.append("번호 목록" if tag == "ol" else "글머리 목록")
+    out = (
+        src[: node.start]
+        + start_tag
+        + src[node.open_end : node.close_start if end_tag else node.end]
+        + end_tag
+        + src[node.end :]
+    )  # type: ignore[index,misc]
+    at = node.start
+    if link is not None:
+        if e.tag != "img":
+            raise DocError("링크는 그림에만 여기서 겁니다 — 글에는 서식 도구 모음의 '링크'를 쓰세요.")
+        parent = nodes[node.parent] if node.parent is not None else None
+        alone = (
+            parent is not None
+            and parent.tag == "a"
+            and parent.close_start is not None
+            and not (src[parent.open_end : node.start] + src[node.end : parent.close_start]).strip()  # type: ignore[index]
+        )
+        delta = len(out) - len(src)
+        if alone:
+            p_start = src[parent.start : parent.open_end]  # type: ignore[union-attr]
+            if link:
+                href = safe_href(link)
+                if href is None:
+                    raise DocError("쓸 수 없는 링크 주소입니다.")
+                p_new = set_attr(p_start, "href", href)
+                out = out[: parent.start] + p_new + out[parent.open_end :]  # type: ignore[union-attr]
+                at += len(p_new) - len(p_start)
+                said.append(f"링크 {href[:60]}")
+            else:  # the link taken off: the <a> around the picture goes, the picture stays
+                close = parent.close_start + delta  # type: ignore[union-attr,operator]
+                out = out[:close] + out[parent.end + delta :]  # type: ignore[union-attr,operator]
+                out = out[: parent.start] + out[parent.open_end :]  # type: ignore[union-attr]
+                at -= parent.open_end - parent.start  # type: ignore[union-attr]
+                said.append("링크 없앰")
+        elif link:
+            href = safe_href(link)
+            if href is None:
+                raise DocError("쓸 수 없는 링크 주소입니다.")
+            opening = f'<a href="{html.escape(href, quote=True)}">'
+            end = node.end + delta  # type: ignore[operator]
+            out = out[:end] + "</a>" + out[end:]
+            out = out[: node.start] + opening + out[node.start :]
+            at += len(opening)
+            said.append(f"링크 {href[:60]}")
+    if out == src:
+        return src, "", k
+    did = f"<{e.tag}> 속성: " + ", ".join(said)
+    return out, did, _index_at(out, at)
+
+
 ELEMENT_OPS = {"up": "위로 옮김", "down": "아래로 옮김", "dup": "하나 더 만듦", "del": "지움"}
 _DATA_URI = re.compile(r"data:[\w/+.-]+;base64,[A-Za-z0-9+/=\s]{40,}")
 _TAG = re.compile(r"<[^>]*>")

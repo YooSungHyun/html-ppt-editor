@@ -102,7 +102,21 @@
       path.unshift({ k: aid ? aid.k : null, tag: a.tagName.toLowerCase(), cls: cls });
       if (a.tagName === "BODY") break;
     }
-    return { k: id.k, key: id.key, tag: el.tagName.toLowerCase(), text: text.slice(0, 80), img: el.tagName === "IMG", path: path.slice(-8) };
+    // what the properties panel shows: the element's own inline style and attributes (as the source has them)
+    var st = el.style;
+    var hex = function (c) {
+      var m = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c || "");
+      return m ? "#" + [m[1], m[2], m[3]].map(function (n) { return ("0" + (+n).toString(16)).slice(-2); }).join("") : c || "";
+    };
+    var around = el.tagName === "IMG" && el.parentElement && el.parentElement.tagName === "A" ? el.parentElement : null;
+    var props = {
+      "text-align": st.textAlign || "", color: hex(st.color), "background-color": hex(st.backgroundColor),
+      "line-height": st.lineHeight || "", "margin-top": st.marginTop || "", "margin-bottom": st.marginBottom || "",
+      width: st.width || "", height: st.height || "", "vertical-align": st.verticalAlign || "",
+      alt: el.getAttribute("alt") || "", href: el.tagName === "A" ? el.getAttribute("href") || "" : "",
+      link: around ? around.getAttribute("href") || "" : "",
+    };
+    return { k: id.k, key: id.key, tag: el.tagName.toLowerCase(), text: text.slice(0, 80), img: el.tagName === "IMG", path: path.slice(-8), props: props };
   }
 
   function select(el, quiet) {
@@ -587,9 +601,37 @@
     },
     true
   );
+  // right-click: the menu (속성 · 위로 · 아래로 · …) for the element under the pointer — in a text, its block (or a link)
+  document.addEventListener(
+    "contextmenu",
+    function (ev) {
+      if (!editMode) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      var t = ev.target;
+      var block = t.tagName === "IMG" ? null : textBlock(t);
+      var link = t.closest ? t.closest("a") : null;
+      var el = t.tagName === "IMG" ? t : link && block && block.contains(link) && link.hasAttribute("data-hpe-e") ? link : block || stampOf(t, "data-hpe-e");
+      if (!el) return;
+      if (editing) closeText(true);
+      select(el);
+      var x = ev.clientX, y = ev.clientY;
+      whenIdle(function () { say("menu", { x: x, y: y }); });
+    },
+    true
+  );
   document.addEventListener(
     "dblclick",
     function (ev) {
+      if (editMode && ev.target.tagName === "IMG") {
+        // a picture: its properties (size, alt text, link), as in Namo
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (editing) closeText(true);
+        select(ev.target);
+        whenIdle(function () { say("props", {}); });
+        return;
+      }
       if (!editMode || (editing && editing.el.contains(ev.target))) return; // in a text: the browser selects a word
       ev.preventDefault();
       ev.stopPropagation();

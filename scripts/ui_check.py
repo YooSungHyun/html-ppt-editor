@@ -1143,6 +1143,96 @@ def main() -> int:
             )
             page.screenshot(path=str(out / "N-toolbar.png"))
 
+            # ── P: properties (속성) — right-click menu, picture double-click, each a start tag only ──
+            dot = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+            props_src = (
+                '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>속성</title></head><body>\n'
+                "<h2>속성 시험</h2>\n<p>첫 문단입니다.</p>\n"
+                '<p>자세한 내용은 <a href="https://old.example.com/">이전 주소</a>에 있습니다.</p>\n'
+                "<ul>\n  <li>하나</li>\n  <li>둘</li>\n</ul>\n"
+                "<table>\n  <tr><td>칸</td><td>값</td></tr>\n</table>\n"
+                f'<p><img src="{dot}" alt="점" width="60" height="60"></p>\n</body></html>\n'
+            )
+            props_file = Path(data) / "props.html"
+            props_file.write_text(props_src, encoding="utf-8")
+            doc_p, frame = upload(props_file)
+            frame.locator("p", has_text="첫 문단").click()
+            page.keyboard.press("End")
+            page.keyboard.type(" 덧붙임")
+            frame.locator("p", has_text="첫 문단").click(button="right")  # typed, not saved, then right-click
+            expect(page.locator("[data-menu]")).to_be_visible(timeout=5000)
+            page.screenshot(path=str(out / "P1-menu.png"))
+            page.click('[data-menu-do="props"]')
+            expect(page.locator("[data-props]")).to_be_visible()
+            page.select_option("#p-align", "center")
+            page.select_option("#p-lh", "1.6")
+            page.click('[data-props] button[type="submit"]')
+            want = props_src.replace(
+                "<p>첫 문단입니다.</p>",
+                '<p style="text-align: center; line-height: 1.6">첫 문단입니다. 덧붙임</p>',
+            )
+            got = wait_source(doc_p, lambda t: "line-height" in t, "props")
+            check(
+                "S17: typed then right-click → 속성 → align + line height: the typing and the style, nothing else",
+                got == want,
+            )
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(1500)
+            frame.locator("img").dblclick()
+            expect(page.locator("#p-w")).to_be_visible(timeout=5000)
+            page.screenshot(path=str(out / "P2-picture-props.png"))
+            page.fill("#p-w", "50%")
+            page.fill("#p-h", "auto")
+            page.fill("#p-alt", "빨간 점")
+            page.click('[data-props] button[type="submit"]')
+            want = want.replace(
+                'alt="점" width="60" height="60">',
+                'alt="빨간 점" width="60" height="60" style="width: 50%; height: auto">',
+            )
+            got = wait_source(doc_p, lambda t: "빨간 점" in t, "img")
+            check("S17: double-click a picture → width 50% and alt text, in its start tag only", got == want)
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(1500)
+            frame.locator("a", has_text="이전 주소").click(button="right")
+            expect(page.locator("[data-menu]")).to_be_visible(timeout=5000)
+            page.click('[data-menu-do="props"]')
+            page.fill("#p-href", "https://new.example.com/")
+            page.click('[data-props] button[type="submit"]')
+            want = want.replace('href="https://old.example.com/"', 'href="https://new.example.com/"')
+            got = wait_source(doc_p, lambda t: "new.example.com" in t, "href")
+            check("S17: a link's address", got == want)
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(1500)
+            frame.locator("li", has_text="하나").click()
+            page.locator("[data-path] .path-step", has_text="ul").click()
+            expect(page.locator("[data-picked-tag]")).to_have_text("<ul>", timeout=5000)
+            page.click('[data-op="props"]')
+            page.select_option("#p-list", "ol")
+            page.click('[data-props] button[type="submit"]')
+            want = want.replace(
+                "<ul>\n  <li>하나</li>\n  <li>둘</li>\n</ul>", "<ol>\n  <li>하나</li>\n  <li>둘</li>\n</ol>"
+            )
+            got = wait_source(doc_p, lambda t: "<ol>" in t, "list")
+            check("S17: a bulleted list becomes a numbered one (the tag names only)", got == want)
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(1500)
+            frame.locator("td", has_text="칸").click()
+            page.click('[data-op="props"]')
+            page.select_option("#p-va", "middle")
+            page.click('[data-props] button[type="submit"]')
+            want = want.replace("<td>칸</td>", '<td style="vertical-align: middle">칸</td>')
+            got = wait_source(doc_p, lambda t: "vertical-align" in t, "cell")
+            check("S17: a table cell's vertical alignment", got == want)
+            evs = page.evaluate(
+                "async (doc) => (await (await fetch(`/docs/${doc}/events?once=1`)).json()).events", doc_p
+            )
+            versions = [e for e in evs if e["type"] == "version"]
+            check(
+                "S17: one version for the typing and one for each property change",
+                len(versions) == 6,
+                str(len(versions)),
+            )
+
             # ── G (only with --real-deck) ─────────────────────────────
             if args.real_deck:
                 page.goto(base + "/")
