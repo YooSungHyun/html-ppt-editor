@@ -351,6 +351,9 @@ def create_app(
                     for o in (body.get("overflow") or [])[:60]
                     if isinstance(o, dict) and isinstance(o.get("n"), int) and 0 < o["n"] < 100000
                 ],
+                "unmeasured": [
+                    n for n in (body.get("unmeasured") or [])[:200] if isinstance(n, int) and 0 < n < 100000
+                ],
             }
         view_state = body.get("view")
         if isinstance(view_state, dict) and len(json.dumps(view_state)) < 200_000:

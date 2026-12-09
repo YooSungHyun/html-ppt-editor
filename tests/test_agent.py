@@ -445,3 +445,31 @@ def test_a_tool_line_names_an_attribute_only_edit():
     line = _tool_input({"edits": [{"old": "<h2>제목</h2>", "new": '<h2 style="color:red">제목</h2>'}]})
     assert line == "1곳: '제목' → '제목' (꾸밈·속성만 바뀜)"
     assert "꾸밈" not in _tool_input({"edits": [{"old": "<h2>제목</h2>", "new": "<h2>새 제목</h2>"}]})
+
+
+def test_html_check_names_slides_it_could_not_measure(tmp_path):
+    store, doc, agent, scripts, log = _setup(tmp_path, check_wait=0.3)
+
+    async def go():
+        queue = agent.bus.subscribe(doc)
+        store.patch(doc, check={"v": 0, "errors": [], "failed": [], "overflow": [], "unmeasured": [3, 4]})
+        await agent.send(doc, "넘치는 장 있어?")
+        await agent.tasks[doc]
+        agent.bus.unsubscribe(doc, queue)
+
+    scripts.append([("tool", "html_check", {}), ("result", 0.0)])
+    asyncio.run(go())
+    text = log["results"][0]["content"][0]["text"]
+    assert (
+        "넘친 장: 없음(잰 장 가운데)" in text
+        and "재지 못한 장(화면에 아직 보이지 않음): 3번째, 4번째" in text
+    )
+
+
+def test_cutting_the_end_of_a_long_text_is_not_called_formatting_only():
+    from html_ppt_editor.agent import _tool_input
+
+    long_text = "가나다라마바사. " * 60
+    assert "꾸밈" not in _tool_input(
+        {"edits": [{"old": f"<p>{long_text}</p>", "new": f"<p>{long_text[:300]}</p>"}]}
+    )

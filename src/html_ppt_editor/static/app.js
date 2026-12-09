@@ -253,7 +253,8 @@
     } else if (m.kind === "report") {
       var over = Array.isArray(m.overflow) ? m.overflow.slice(0, 60) : [];
       showOverflow(over);
-      post("/report", { v: m.v, errors: (m.errors || []).slice(0, 20), failed: (m.failed || []).slice(0, 20), overflow: over }).catch(function () {});
+      var unseen = Array.isArray(m.unmeasured) ? m.unmeasured.slice(0, 200) : [];
+      post("/report", { v: m.v, errors: (m.errors || []).slice(0, 20), failed: (m.failed || []).slice(0, 20), overflow: over, unmeasured: unseen }).catch(function () {});
     } else if (m.kind === "where") {
       view = { scroll: m.scroll || {}, storage: m.storage || null };
       clearTimeout(viewTimer);

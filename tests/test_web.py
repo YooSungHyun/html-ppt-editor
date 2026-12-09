@@ -278,6 +278,7 @@ def test_report_keeps_only_the_current_versions_check_and_the_view(client):
             "v": 0,
             "errors": ["TypeError: x"],
             "failed": ["img/night.jpg"],
+            "unmeasured": [5, "x", 0, 6],
             "overflow": [{"n": 2, "y": 40, "x": 0}, {"n": "x", "y": -3}, "junk", {"n": 4, "y": 10**9}],
             "view": {"scroll": {"y": 300}, "storage": {"mode": "swipe"}},
         },
@@ -289,6 +290,7 @@ def test_report_keeps_only_the_current_versions_check_and_the_view(client):
         "errors": ["TypeError: x"],
         "failed": ["img/night.jpg"],
         "overflow": [{"n": 2, "y": 40, "x": 0}, {"n": 4}],
+        "unmeasured": [5, 6],
     }
     page = client.get(f"/docs/{doc}/view/cardnews.html").text
     assert '"mode": "swipe"' in page  # the next redraw starts from it

@@ -46,6 +46,28 @@ OVERFLOW = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>
 <section class="card"><h2>셋째</h2><p>짧은 글</p></section>
 </body></html>
 """
+DECO = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>장식 카드</title>
+<style>.card{position:relative;width:360px;height:220px;overflow:hidden;border:1px solid #ccc;margin:12px;padding:16px;box-sizing:border-box;font:16px/1.5 sans-serif}
+.circle{position:absolute;right:-60px;bottom:-60px;width:140px;height:140px;border-radius:50%;background:#fd9}
+.ribbon{position:absolute;top:14px;right:-30px;transform:rotate(45deg);background:#e33;color:#fff;padding:2px 40px;font-size:12px}</style></head>
+<body>
+<section class="card"><h2>장식 원</h2><p>글은 카드 안에 들어갑니다.</p><div class="circle"></div></section>
+<section class="card"><h2>띠</h2><p>글은 카드 안에 들어갑니다.</p><span class="ribbon">NEW</span></section>
+</body></html>
+"""
+HIDDEN = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>한 장씩</title>
+<style>.slide{display:none;width:560px;height:240px;overflow:hidden;padding:20px;box-sizing:border-box;border:1px solid #ccc;font:18px/1.6 sans-serif}
+.slide.on{display:block}</style></head>
+<body>
+<section class="slide on"><h2>첫 장</h2><p>짧은 글</p></section>
+<section class="slide"><h2>둘째 장</h2><p>짧은 글</p></section>
+<section class="slide"><h2>셋째 장</h2><p>긴 글이 이어집니다. 긴 글이 이어집니다. 긴 글이 이어집니다. 긴 글이 이어집니다. 긴 글이 이어집니다.
+긴 글이 이어집니다. 긴 글이 이어집니다. 긴 글이 이어집니다. 긴 글이 이어집니다. 긴 글이 이어집니다. 긴 글이 이어집니다.
+긴 글이 이어집니다. 긴 글이 이어집니다. 긴 글이 이어집니다. 긴 글이 이어집니다.</p></section>
+<button id="next">다음</button>
+<script>var i=0,s=document.querySelectorAll('.slide');document.getElementById('next').onclick=function(){s[i].classList.remove('on');i=(i+1)%s.length;s[i].classList.add('on');};</script>
+</body></html>
+"""
 SWIPE = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>넘겨보기 덱</title>
 <style>body{margin:0;font-family:sans-serif}.wrap{width:460px}
 #deck{display:flex;gap:10px;overflow-x:auto;scroll-behavior:smooth;scroll-snap-type:x mandatory}
@@ -489,6 +511,41 @@ def main() -> int:
                 note,
             )
             page.screenshot(path=str(out / "H1-overflow.png"))
+
+            # decorations that stick out on purpose are no overflow
+            deco_file = Path(data) / "deco.html"
+            deco_file.write_text(DECO, encoding="utf-8")
+            page.goto(base + "/")
+            page.set_input_files("input[type=file]", str(deco_file))
+            page.wait_for_url("**/docs/*")
+            page.wait_for_timeout(3500)
+            over = page.locator("[data-overflow]")
+            check(
+                "H: clipped decorations are not called overflow",
+                over.is_hidden(),
+                over.inner_text() if over.is_visible() else "",
+            )
+            # a deck that shows one slide at a time: the overflowing slide is named once it has been shown
+            hidden_file = Path(data) / "hidden.html"
+            hidden_file.write_text(HIDDEN, encoding="utf-8")
+            page.goto(base + "/")
+            page.set_input_files("input[type=file]", str(hidden_file))
+            page.wait_for_url("**/docs/*")
+            hidden_doc = page.url.rsplit("/", 1)[1]
+            page.wait_for_timeout(3000)
+            frame = page.locator("iframe[data-frame]").content_frame
+            frame.locator("#next").click()
+            frame.locator("#next").click()
+            expect(page.locator("[data-overflow]")).to_be_visible(timeout=8000)
+            note = page.locator("[data-overflow]").inner_text()
+            check("H: in a one-slide-at-a-time deck the slide is named once shown", "3번째 장" in note, note)
+            page.wait_for_timeout(1500)
+            meta_check = page.evaluate(
+                "async (doc) => { const r = await fetch(`/docs/${doc}/events?once=1`); return (await r.json()).state.v; }",
+                hidden_doc,
+            )
+            check("H: (state readable)", meta_check == 0)
+            page.screenshot(path=str(out / "H2-hidden-slide3.png"))
 
             # ── G (only with --real-deck) ─────────────────────────────
             if args.real_deck:

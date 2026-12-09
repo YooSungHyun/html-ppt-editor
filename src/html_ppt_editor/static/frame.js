@@ -337,22 +337,84 @@
   function report() {
     clearTimeout(reported);
     reported = setTimeout(function () {
-      say("report", { errors: window.__HPE_ERRORS__ || [], failed: window.__HPE_FAILED__ || [], overflow: overflow() });
+      say("report", { errors: window.__HPE_ERRORS__ || [], failed: window.__HPE_FAILED__ || [], overflow: overflow(), unmeasured: unmeasured() });
       tellWhere();
     }, 300);
   }
   window.__HPE_TELL__ = report;
-  function overflow() {
-    // a slide or card whose content is bigger than its box (clipped, or spilling over the next one)
-    var found = [];
+  // Overflow of a slide or card = where its text and pictures end, past the edge of its box. Decorations placed on
+  // purpose (absolutely or fixed positioned: corner shapes, ribbons) are not counted. A slide that is not shown has
+  // no layout: it is measured when it comes into view, and until then reported as not measured.
+  var measured = {}; // unit number -> {y, x}
+  function extent(node, acc) {
+    for (var c = node.firstChild; c; c = c.nextSibling) {
+      if (c.nodeType === 3) {
+        if (!c.data.trim()) continue;
+        var range = document.createRange();
+        range.selectNodeContents(c);
+        var rects = range.getClientRects();
+        for (var i = 0; i < rects.length; i++) {
+          if (!rects[i].width) continue;
+          acc.b = Math.max(acc.b, rects[i].bottom);
+          acc.r = Math.max(acc.r, rects[i].right);
+        }
+      } else if (c.nodeType === 1 && !c.hasAttribute("data-hpe")) {
+        var cs = getComputedStyle(c);
+        if (cs.display === "none" || cs.visibility === "hidden" || cs.position === "absolute" || cs.position === "fixed") continue;
+        if (/^(img|svg|canvas|video|picture|iframe|object)$/i.test(c.tagName)) {
+          var r = c.getBoundingClientRect();
+          if (r.width && r.height) {
+            acc.b = Math.max(acc.b, r.bottom);
+            acc.r = Math.max(acc.r, r.right);
+          }
+          continue;
+        }
+        extent(c, acc);
+      }
+    }
+  }
+  function measure() {
     (S.units || []).forEach(function (k, i) {
       var el = document.querySelector('[data-hpe-e="' + k + '"]');
-      if (!el || !el.clientHeight) return;
-      var y = el.scrollHeight - el.clientHeight;
-      var x = el.scrollWidth - el.clientWidth;
-      if (y > 2 || x > 4) found.push({ n: i + 1, y: y > 2 ? y : 0, x: x > 4 ? x : 0 });
+      if (!el) return;
+      var box = el.getBoundingClientRect();
+      if (!box.width || !box.height || getComputedStyle(el).visibility === "hidden") return; // not shown now
+      var acc = { b: -Infinity, r: -Infinity };
+      extent(el, acc);
+      // the box's own edges, inside its border (where overflow:hidden clips), in the same (possibly zoomed) pixels
+      // as the text rectangles; the result is given back in the page's own CSS pixels
+      var scale = el.offsetHeight ? box.height / el.offsetHeight : 1;
+      var cs = getComputedStyle(el);
+      var bottom = box.bottom - parseFloat(cs.borderBottomWidth || 0) * scale;
+      var right = box.right - parseFloat(cs.borderRightWidth || 0) * scale;
+      var y = acc.b === -Infinity ? 0 : Math.round((acc.b - bottom) / scale);
+      var x = acc.r === -Infinity ? 0 : Math.round((acc.r - right) / scale);
+      measured[i + 1] = { y: y > 2 ? y : 0, x: x > 4 ? x : 0 };
+    });
+  }
+  function overflow() {
+    measure();
+    var found = [];
+    Object.keys(measured).forEach(function (n) {
+      var m = measured[n];
+      if (m.y || m.x) found.push({ n: +n, y: m.y, x: m.x });
     });
     return found;
+  }
+  function unmeasured() {
+    var out = [];
+    (S.units || []).forEach(function (k, i) { if (!measured[i + 1]) out.push(i + 1); });
+    return out;
+  }
+  // measure again when the page shows another slide (a click, a key, a class or style change on a slide)
+  var remeasure = null;
+  function soon() {
+    clearTimeout(remeasure);
+    remeasure = setTimeout(report, 500);
+  }
+  ["click", "keyup", "hashchange", "transitionend"].forEach(function (type) { addEventListener(type, soon, true); });
+  if (window.MutationObserver && (S.units || []).length) {
+    new MutationObserver(soon).observe(document.body || root, { attributes: true, subtree: true, attributeFilter: ["class", "style", "hidden"] });
   }
 
   // ── the page talks to us ───────────────────────────────────────────
