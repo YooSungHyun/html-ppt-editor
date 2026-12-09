@@ -68,6 +68,31 @@ HIDDEN = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>�
 <script>var i=0,s=document.querySelectorAll('.slide');document.getElementById('next').onclick=function(){s[i].classList.remove('on');i=(i+1)%s.length;s[i].classList.add('on');};</script>
 </body></html>
 """
+CLIPPED = (
+    """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>안에서 잘린 글</title>
+<style>.card{position:relative;width:340px;height:260px;overflow:hidden;padding:20px;box-sizing:border-box;border:1px solid #ccc;margin:10px;font:15px/1.5 sans-serif}
+pre{height:120px;overflow:auto;margin:0;background:#eee}h2.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0 0 8px}
+.wide{overflow-x:auto}.wide td{white-space:nowrap;border:1px solid #ccc;padding:2px 8px}
+.cap{position:absolute;left:20px;right:20px;top:150px}</style></head>
+<body>
+<section class="card"><h2>코드</h2><pre>"""
+    + "\n".join(f"line {i:02d}: print('hello world {i}')" for i in range(1, 40))
+    + """</pre></section>
+<section class="card"><h2 class="ell">아주 긴 제목이 한 줄로 말줄임표와 함께 잘리도록 일부러 만든 제목입니다 정말 깁니다</h2><p>본문은 짧습니다.</p></section>
+<section class="card"><h2>넓은 표</h2><div class="wide"><table><tr><td>가나다라마바사아자차카타파하</td><td>가나다라마바사아자차카타파하</td><td>가나다라마바사아자차카타파하</td></tr></table></div></section>
+<section class="card"><h2>놓인 설명</h2><p class="cap">이 설명은 절대 위치로 놓였는데 너무 길어서 카드 아래로 잘립니다. 이 설명은 절대 위치로 놓였는데 너무 길어서 카드 아래로 잘립니다. 이 설명은 절대 위치로 놓였는데 너무 길어서 카드 아래로 잘립니다.</p></section>
+</body></html>
+"""
+)
+ANIM = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>등장 애니메이션</title>
+<style>.card{width:340px;height:240px;overflow:hidden;padding:20px;box-sizing:border-box;border:1px solid #ccc;margin:10px;font:16px/1.5 sans-serif}
+.card li{opacity:0;animation:rise .6s ease-out forwards}.card li:nth-child(2){animation-delay:.4s}.card li:nth-child(3){animation-delay:.8s}
+@keyframes rise{from{opacity:0;transform:translateY(80px)}to{opacity:1;transform:none}}</style></head>
+<body>
+<section class="card"><h2>차례로 나타남</h2><ul><li>첫째 항목</li><li>둘째 항목</li><li>셋째 항목</li></ul></section>
+<section class="card"><h2>둘째 장</h2><p>짧은 글</p></section>
+</body></html>
+"""
 SWIPE = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>넘겨보기 덱</title>
 <style>body{margin:0;font-family:sans-serif}.wrap{width:460px}
 #deck{display:flex;gap:10px;overflow-x:auto;scroll-behavior:smooth;scroll-snap-type:x mandatory}
@@ -522,6 +547,36 @@ def main() -> int:
             over = page.locator("[data-overflow]")
             check(
                 "H: clipped decorations are not called overflow",
+                over.is_hidden(),
+                over.inner_text() if over.is_visible() else "",
+            )
+            # text that a box inside the card clips on purpose (scrolling, ellipsis) is no overflow; placed text cut off is
+            clip_file = Path(data) / "clipped.html"
+            clip_file.write_text(CLIPPED, encoding="utf-8")
+            page.goto(base + "/")
+            page.set_input_files("input[type=file]", str(clip_file))
+            page.wait_for_url("**/docs/*")
+            page.wait_for_timeout(3500)
+            note = (
+                page.locator("[data-overflow]").inner_text()
+                if page.locator("[data-overflow]").is_visible()
+                else ""
+            )
+            check(
+                "H: only the card whose placed caption is cut off is named (not scroll boxes or ellipsis)",
+                "4번째 장" in note and not any(f"{n}번째 장" in note for n in (1, 2, 3)),
+                note,
+            )
+            # items still flying in when first measured: no overflow once they have settled
+            anim_file = Path(data) / "anim.html"
+            anim_file.write_text(ANIM, encoding="utf-8")
+            page.goto(base + "/")
+            page.set_input_files("input[type=file]", str(anim_file))
+            page.wait_for_url("**/docs/*")
+            page.wait_for_timeout(4000)
+            over = page.locator("[data-overflow]")
+            check(
+                "H: entry animations leave no false overflow",
                 over.is_hidden(),
                 over.inner_text() if over.is_visible() else "",
             )

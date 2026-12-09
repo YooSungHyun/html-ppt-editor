@@ -177,7 +177,8 @@
       .filter(function (o) { return o && typeof o.n === "number"; })
       .map(function (o) { return o.n + "번째 장(" + (o.y ? "아래로 " + o.y + "px" : "") + (o.y && o.x ? ", " : "") + (o.x ? "옆으로 " + o.x + "px" : "") + ")"; });
     box.hidden = !parts.length;
-    box.textContent = parts.length ? "내용이 넘친 장: " + parts.join(", ") + " — Claude 에게 줄여 달라고 하거나 글을 직접 줄여 보세요." : "";
+    var shown = parts.slice(0, 8).join(", ") + (parts.length > 8 ? " 외 " + (parts.length - 8) + "개" : "");
+    box.textContent = parts.length ? "내용이 넘친 장: " + shown + " — Claude 에게 줄여 달라고 하거나 글을 직접 줄여 보세요." : "";
   }
   function showMissing(list) {
     var box = $("[data-missing]");
