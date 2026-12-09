@@ -1541,9 +1541,123 @@ def main() -> int:
             )
             page.fill("#ask-text", "")
 
-            # two formats in a row on the same words
+            # V2h: the text clicked while a version waits is found in the new version by where it went (repeated footers,
+            # shifted numbers), keys typed at once are kept (slow answers stood in by a delay), and a deleted one is said
+            rep_src = (
+                '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>반복</title></head><body>\n'
+                '<section id="a"><h2>첫 장</h2><p>첫 본문</p><p class="foot">같은 꼬리말</p></section>\n'
+                '<section id="b"><h2>둘째 장</h2><p>둘째 본문</p><p class="foot">같은 꼬리말</p></section>\n'
+                '<section id="c"><h2>셋째 장</h2><p>지울 문단</p><p class="foot">같은 꼬리말</p></section>\n</body></html>\n'
+            )
+            rep_file = Path(data) / "repeat.html"
+            rep_file.write_text(rep_src, encoding="utf-8")
+            doc_r2, frame = upload(rep_file)
+
+            def slow(route):
+                time.sleep(0.4)
+                route.continue_()
+
+            page.route("**/locate*", slow)
+            frame.locator("#a p", has_text="첫 본문").click()
+            page.keyboard.press("End")
+            page.keyboard.type(" 하나")
+            now = source(doc_r2)
+            ka, ea = next(
+                (k, e)
+                for k, e in enumerate(hd.elements(now))
+                if e.tag == "h2" and "첫 장" in now[e.start : e.end]
+            )
+            page.evaluate(  # another tab puts a line in the first slide: every number after it moves
+                "async ([doc, k, key]) => fetch(`/docs/${doc}/insert`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({k, key, what: 'hr'})})",
+                [doc_r2, ka, ea.key],
+            )
+            page.wait_for_timeout(600)
+            frame.locator("#b p.foot").click()  # a footer repeated on every slide
+            # the page takes the keys from a few ms after the click (one local message; the server lookup and the redraw
+            # come after, slowed here to 0.4 s) — typing starts after a hand's pause, not in the same instant
+            page.wait_for_timeout(100)
+            page.keyboard.type(" 둘")
+            page.keyboard.insert_text(" 셋")
+            frame = page.locator("iframe[data-frame]").content_frame
+            expect(frame.locator("#b p.foot.hpe-editing")).to_be_visible(timeout=10000)
+            page.wait_for_timeout(300)
+            page.click('[data-cmd="save"]')
+            got = wait_source(doc_r2, lambda t: "같은 꼬리말 둘 셋" in t, "V2h-1")
+            want = (
+                rep_src.replace("<p>첫 본문</p>", "<p>첫 본문 하나</p>")
+                .replace("<h2>첫 장</h2>", "<h2>첫 장</h2><hr>")
+                .replace(
+                    '<p>둘째 본문</p><p class="foot">같은 꼬리말</p>',
+                    '<p>둘째 본문</p><p class="foot">같은 꼬리말 둘 셋</p>',
+                )
+            )
+            check(
+                "V2h: a repeated footer clicked while a version waits (numbers shifted) is the one that opens, with the keys typed at once",
+                got == want,
+                got[got.find("<section") :][:400],
+            )
+            # a text the waiting version removed: nothing else opens, the person is told, and what they typed is shown
             frame = page.locator("iframe[data-frame]").content_frame
             page.wait_for_timeout(1200)
+            frame.locator("#b h2").click()
+            page.keyboard.press("End")
+            page.keyboard.type("!")
+            now = source(doc_r2)
+            kd, ed = next(
+                (k, e)
+                for k, e in enumerate(hd.elements(now))
+                if e.tag == "p" and "지울 문단" in now[e.start : e.end]
+            )
+            page.evaluate(
+                "async ([doc, k, key]) => fetch(`/docs/${doc}/element`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({k, key, op: 'del'})})",
+                [doc_r2, kd, ed.key],
+            )
+            page.wait_for_timeout(600)
+            frame.locator("#c p", has_text="지울 문단").click()
+            page.wait_for_timeout(100)
+            page.keyboard.type(" 넷")
+            expect(page.locator(".ev.error", has_text="찾지 못했습니다")).to_be_visible(timeout=10000)
+            page.wait_for_timeout(800)
+            got = source(doc_r2)
+            check(
+                "V2h: a text the waiting version removed opens nothing else; the person is told, with what they typed",
+                "넷" not in got
+                and "지울 문단" not in got
+                and "<h2>둘째 장!</h2>" in got
+                and "넷" in page.locator(".ev.error").last.inner_text(),
+                page.locator(".ev.error").last.inner_text()[:200],
+            )
+            page.unroute("**/locate*", slow)
+            # Ctrl+Z inside a text right after Enter, while a version waits: the version is shown, not undone unseen
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(1200)
+            frame.locator("#a p", has_text="첫 본문").click()
+            page.keyboard.press("End")
+            page.keyboard.press("Enter")
+            wait_source(doc_r2, lambda t: t.count("<p>") >= 7, "split")
+            now = source(doc_r2)
+            kh, eh = next(
+                (k, e)
+                for k, e in enumerate(hd.elements(now))
+                if e.tag == "h2" and "셋째 장" in now[e.start : e.end]
+            )
+            page.evaluate(
+                "async ([doc, k, key]) => fetch(`/docs/${doc}/block`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({k, key, new: '셋째 장 (D 탭)'})})",
+                [doc_r2, kh, eh.key],
+            )
+            page.wait_for_timeout(600)
+            page.keyboard.press("Control+z")
+            page.wait_for_timeout(2500)
+            check(
+                "V2h: Ctrl+Z in a text while a version waits shows that version instead of undoing it unseen",
+                "(D 탭)" in source(doc_r2),
+            )
+
+            # two formats in a row on the same words (back on the slides document)
+            page.goto(base + f"/docs/{doc_w}")
+            expect(page.locator("iframe[data-frame][data-ready]")).to_be_attached(timeout=15000)
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(600)
             frame.locator("#s1 p").click()
             expect(frame.locator(".hpe-editing")).to_be_visible()
             # (a person's next selection cannot overtake a toolbar command; the check's scripted selection can, so it

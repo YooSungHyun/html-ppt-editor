@@ -829,10 +829,20 @@ def test_the_browsers_font_marks_are_written_as_spans_and_a_second_format_keeps(
     src = "<style>@font-face{font-family:'Pretendard'}</style><body><p>제품팀 2월</p></body>"
     k, e = _el(src, "p")
     out, _ = htmldoc.patch_block(src, k, e.key, '제품팀 <font color="#00aa00"><b>2월</b></font>')
-    assert "<p>제품팀 <span style=\"color: #00aa00\"><b>2월</b></span></p>" in out
-    out, _ = htmldoc.patch_block(src, k, e.key, '<font style="font-size: 1.25em;"><i>제품팀</i></font> <font face="Pretendard">2월</font>')
-    assert '<span style="font-size: 1.25em"><i>제품팀</i></span> <span style="font-family: Pretendard">2월</span>' in out
-    out, _ = htmldoc.patch_block(src, k, e.key, '<font style="">제품팀</font> 2월')  # a size taken off: nothing left
+    assert '<p>제품팀 <span style="color: #00aa00"><b>2월</b></span></p>' in out
+    out, _ = htmldoc.patch_block(
+        src,
+        k,
+        e.key,
+        '<font style="font-size: 1.25em;"><i>제품팀</i></font> <font face="Pretendard">2월</font>',
+    )
+    assert (
+        '<span style="font-size: 1.25em"><i>제품팀</i></span> <span style="font-family: Pretendard">2월</span>'
+        in out
+    )
+    out, _ = htmldoc.patch_block(
+        src, k, e.key, '<font style="">제품팀</font> 2월'
+    )  # a size taken off: nothing left
     assert "<p>제품팀 2월</p>" in out
 
 
@@ -843,5 +853,48 @@ def test_typing_keeps_the_sources_entity_spelling():
     assert "<p>A&nbsp;B &copy; 2026&#8203;!</p>" in out
     plain_src = "<body><p>가</p></body>"
     k, e = _el(plain_src, "p")
-    out, _ = htmldoc.patch_block(plain_src, k, e.key, "가\xa0나")  # a browser's no-break space: visible as &nbsp;
+    out, _ = htmldoc.patch_block(
+        plain_src, k, e.key, "가\xa0나"
+    )  # a browser's no-break space: visible as &nbsp;
     assert "<p>가&nbsp;나</p>" in out
+
+
+# ── the same element in a later version ──
+def test_an_element_is_found_in_a_later_version_by_where_it_went():
+    old = '<body>\n<section><p>머리</p><p class="foot">끝</p></section>\n<section><p>본문</p><p class="foot">끝</p></section>\n</body>'
+    elems = htmldoc.elements(old)
+    second_foot = [k for k, e in enumerate(elems) if e.tag == "p" and 'class="foot"' in old[e.start : e.end]][
+        1
+    ]
+    # a slide added in front, and the first slide's text changed: the second footer (repeated text) is still itself
+    new = old.replace("<body>\n", "<body>\n<section><p>새 장</p></section>\n").replace(
+        "<p>머리</p>", "<p>머리 (고침)</p>"
+    )
+    k, key = htmldoc.map_element(old, new, second_foot, elems[second_foot].key)
+    ne = htmldoc.elements(new)[k]
+    assert new[ne.start : ne.end] == '<p class="foot">끝</p>' and new.index("본문") < ne.start
+    # an element whose own text changed is still found
+    k0 = next(k for k, e in enumerate(elems) if "머리" in old[e.start : e.end] and e.tag == "p")
+    k1, _ = htmldoc.map_element(old, new, k0, elems[k0].key)
+    assert "머리 (고침)" in new[htmldoc.elements(new)[k1].start : htmldoc.elements(new)[k1].end]
+    # one that was removed is not found (never another one in its place)
+    gone = old.replace('<section><p>본문</p><p class="foot">끝</p></section>\n', "")
+    assert htmldoc.map_element(old, gone, second_foot, elems[second_foot].key) is None
+
+
+def test_a_removed_element_is_never_taken_for_its_neighbour():
+    old = (
+        '<body>\n<section><h2>셋째 장</h2><p>지울 문단</p><p class="foot">같은 꼬리말</p></section>\n</body>'
+    )
+    new = old.replace("<p>지울 문단</p>", "")
+    elems = htmldoc.elements(old)
+    k = next(k for k, e in enumerate(elems) if "지울 문단" in old[e.start : e.end] and e.tag == "p")
+    assert htmldoc.map_element(old, new, k, elems[k].key) is None
+    twins = '<body><p class="foot">A</p><p class="foot">B</p></body>'
+    one = twins.replace('<p class="foot">A</p>', "")
+    elems = htmldoc.elements(twins)
+    ka = next(k for k, e in enumerate(elems) if ">A<" in twins[e.start : e.end])
+    kb = next(k for k, e in enumerate(elems) if ">B<" in twins[e.start : e.end])
+    assert htmldoc.map_element(twins, one, ka, elems[ka].key) is None
+    kb2, _ = htmldoc.map_element(twins, one, kb, elems[kb].key)
+    assert ">B<" in one[htmldoc.elements(one)[kb2].start : htmldoc.elements(one)[kb2].end]

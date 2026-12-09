@@ -558,7 +558,8 @@ def clean_fragment(new: str, old: str, fonts: set[str] | None = None) -> str:
         if tag == "span" and set(given) <= {"style"}:
             props = clean_style(given.get("style") or "", fonts)
             return f'<span style="{html.escape(_style_text(props), quote=True)}">' if props else None
-        if tag == "font":  # what the browser's colour / size / typeface commands make: written as a <span style>
+        # what the browser's colour / size / typeface commands make: written as a <span style>
+        if tag == "font":
             parts = [f"color: {given['color']}"] if given.get("color") else []
             if given.get("face"):
                 parts.append(f"font-family: {given['face']}")
@@ -604,7 +605,8 @@ def clean_fragment(new: str, old: str, fonts: set[str] | None = None) -> str:
                 out.append(written)
             if tag not in VOID:
                 name = re.match(r"<([A-Za-z][\w-]*)", written) if written is not None else None
-                stack.append((tag, name.group(1).lower() if name else None))  # closed by the name it was written as
+                # closed by the name it was written as
+                stack.append((tag, name.group(1).lower() if name else None))
         else:
             tag = e[1]
             if any(t == tag for t, _ in stack):
@@ -1685,6 +1687,69 @@ def table_op(src: str, k: int, key: str, op: str) -> tuple[str, str, int | None]
     out, where = _edit_all(src, edits)
     did = f"<table> {TABLE_OPS[op]}"
     return out, did, _index_at(out, where(keep))
+
+
+# ── the same element in a later version (the preview was drawn from an older one) ──
+MAP_BLOCK_MAX = 60000  # characters of a changed run compared letter by letter
+
+
+def _line_starts(text: str) -> list[int]:
+    starts = [0]
+    for m in re.finditer("\n", text):
+        starts.append(m.end())
+    return starts
+
+
+def map_position(old: str, new: str, pos: int) -> int | None:
+    """Where a position of the old version is in the new one: lines are matched first, and inside a run of changed
+    lines letters are. None when that place was removed or rewritten."""
+    import difflib
+
+    a, b = old.splitlines(keepends=True), new.splitlines(keepends=True)
+    sa, sb = _line_starts(old), _line_starts(new)
+    line = old.count("\n", 0, pos)
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if not i1 <= line < i2:
+            continue
+        if op == "equal":
+            return sb[j1 + line - i1] + pos - sa[line]
+        if op == "delete":
+            return None
+        old_run = old[sa[i1] : sa[i2] if i2 < len(sa) else len(old)]
+        new_run = new[sb[j1] : sb[j2] if j2 < len(sb) else len(new)]
+        if len(old_run) > MAP_BLOCK_MAX or len(new_run) > MAP_BLOCK_MAX:
+            return None
+        off = pos - sa[i1]
+        for t, x1, x2, y1, _y2 in difflib.SequenceMatcher(
+            None, old_run, new_run, autojunk=False
+        ).get_opcodes():
+            if x1 <= off < x2:
+                return sb[j1] + y1 + off - x1 if t == "equal" else None
+        return None
+    return None
+
+
+def map_element(old: str, new: str, k: int, key: str) -> tuple[int, str] | None:
+    """Element k of the old version (with that fingerprint) → its number and fingerprint in the new version, found by
+    where its start tag went (so a repeated element is not mistaken for another, and an element whose text changed
+    is still found). None when it is no longer there."""
+    olds = elements(old)
+    if 0 <= k < len(olds) and olds[k].key == key:
+        e = olds[k]
+    else:
+        same = [x for x in olds if x.key == key]
+        if len(same) != 1:
+            return None
+        e = same[0]
+    # both of its edges must survive, and the element found must run between them: a removed paragraph whose "<p" lines
+    # up with the next paragraph's tag is not taken for it
+    start, last = map_position(old, new, e.start), map_position(old, new, e.end - 1)
+    if start is None or last is None:
+        return None
+    for i, f in enumerate(elements(new)):
+        if f.start == start:
+            return (i, f.key) if f.tag == e.tag and f.end == last + 1 else None
+    return None
 
 
 # ── what a version changed, line by line (for "바뀐 곳 보기" under Claude's versions) ──

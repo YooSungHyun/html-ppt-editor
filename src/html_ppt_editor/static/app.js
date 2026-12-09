@@ -20,7 +20,7 @@
   var reselectKey = null; // ... and its fingerprint, when a version from elsewhere may have moved the numbers
   var reselectType = false; // ... and open it for typing (a new paragraph, the first cell of a new table)
   var reselectAt = null; // ... at this place in it (where the person clicked), and by number if it changed meanwhile
-  var reselectTag = null;
+  var reopening = false; // the preview asked to draw the waiting version and open a text in it: the page finds it first
   var waitingSent = false; // the preview has been told a version from elsewhere is waiting
   var lastN = 0;
   var live = null; // Claude's reply as it arrives
@@ -244,7 +244,7 @@
       else sourceNote.textContent = "그 사이 문서가 바뀌었습니다(판 " + v + ") — 지금 적용하면 거절됩니다. 고친 것을 복사해 두고 다시 불러오세요.";
     }
     if (!mine[v]) foreign = true;
-    if (v !== frameV && !hold) redraw(false); // while the person is typing, it is drawn when the text closes
+    if (v !== frameV && !hold && !reopening) redraw(false); // while the person is typing, it is drawn when the text closes
     showWaiting();
   }
   function setLabel(v, bump) {
@@ -297,17 +297,12 @@
         // typing starts in it unless the person has gone on elsewhere on the page meanwhile (the chat box…)
         var away = document.activeElement && document.activeElement !== document.body && document.activeElement !== frame && document.activeElement !== aheadBox;
         var typing = reselectType && tab === "edit" && !away;
-        toFrame({
-          kind: "select", k: reselect, key: reselectKey, reveal: true, type: typing, text: typing ? takeTypeAhead() : "",
-          at: reselectAt, tag: reselectTag, loose: !!reselectTag,
-        });  // prettier-ignore
-        if (reselectType) typeAhead = null; // (a redraw before an insert leaves what is being typed for the insert's)
+        toFrame({ kind: "select", k: reselect, key: reselectKey, reveal: true, type: typing, at: reselectAt });
         if (away) stopTypeAhead();
         reselect = null;
         reselectKey = null;
         reselectType = false;
         reselectAt = null;
-        reselectTag = null;
       } else if (picked && picked.k != null) {
         // the same element in the new version: by its number when only this page changed the document, else by its fingerprint
         toFrame({ kind: "select", k: picked.k, key: foreign ? picked.key : null });
@@ -323,19 +318,25 @@
     } else if (m.kind === "dirty") {
       dirty = !!m.on;
       hold = !!m.hold || dirty;
-      if (!hold && latestV !== frameV) redraw(false);
+      if (!hold && !reopening && latestV !== frameV) redraw(false);
       showWaiting();
     } else if (m.kind === "flushed") {
       flushed();
     } else if (m.kind === "write") {
       relay(m);
+    } else if (m.kind === "opened") {
+      // a text opened for typing (after 삽입, or moving to another text while a version waited): it gets the focus and
+      // what was typed meanwhile — unless the person has gone on to something else on the page
+      var at = document.activeElement;
+      if (!at || at === document.body || at === frame || at === aheadBox) toFrame({ kind: "focus", text: takeTypeAhead() });
+      stopTypeAhead();
+    } else if (m.kind === "reopen-start") {
+      reopening = true; // the waiting version is drawn once the text is found in it
+      startTypeAhead(); // what the person types from now on is kept until the text opens
     } else if (m.kind === "reopen") {
-      // the person moved to another text while a version from elsewhere waited: it is drawn, and that text opens in it
-      reselect = typeof m.k === "number" ? m.k : null;
-      reselectKey = typeof m.key === "string" ? m.key : null;
-      reselectTag = typeof m.tag === "string" ? m.tag : null;
-      reselectAt = m.at && typeof m.at === "object" ? m.at : null;
-      reselectType = reselect != null;
+      // the person moved to another text while a version from elsewhere waited: find that text in the newest version
+      // (by where it went, not by its old number), then draw it and open the text there
+      reopen(m);
     } else if (m.kind === "broken") {
       var lost = typeof m.lost === "string" && m.lost.trim() ? " 저장되지 않은 글(복사해 다시 넣으세요): «" + m.lost.trim() + "»" : "";
       flash(String(m.error || "저장하지 못했습니다.") + lost);
@@ -451,6 +452,31 @@
       .catch(function (err) { toFrame({ kind: "written", id: m.id, ok: false, error: err.message }); });
   }
 
+  function reopen(m) {
+    var ok = typeof m.k === "number" && typeof m.key === "string" && typeof m.v === "number";
+    var ask = ok
+      ? fetch(base + "/locate?v=" + m.v + "&k=" + m.k + "&key=" + encodeURIComponent(m.key)).then(function (r) { return r.json(); })
+      : Promise.resolve({ found: false });
+    ask
+      .catch(function () { return { found: false }; })
+      .then(function (d) {
+        reopening = false;
+        if (d.found) {
+          reselect = d.k;
+          reselectKey = d.key;
+          reselectAt = m.at && typeof m.at === "object" ? m.at : null;
+          reselectType = true;
+        } else {
+          var typed = takeTypeAhead();
+          stopTypeAhead();
+          flash("누른 글은 그 사이 다른 곳(Claude·다른 탭)에서 지워졌거나 바뀌어 새 판에서 찾지 못했습니다 — 새 판에서 다시 눌러 주세요." + (typed.trim() ? " 그동안 친 글: «" + typed.trim() + "»" : ""));
+        }
+        if (latestV !== frameV) return redraw(false);
+        if (d.found) toFrame({ kind: "select", k: d.k, key: d.key, reveal: true, type: true, at: reselectAt });
+        reselect = reselectKey = reselectAt = null;
+        reselectType = false;
+      });
+  }
   // a version made elsewhere waits while the person types: say so above the preview
   function showWaiting() {
     var waiting = hold && latestV !== frameV;

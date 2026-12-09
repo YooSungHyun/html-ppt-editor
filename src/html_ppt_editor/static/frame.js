@@ -256,7 +256,7 @@
     // a text piece of this version shows what scripts made of it: put the source as written in its place
     if (!known.has(el) && !el.hasAttribute("data-hpe-y")) el.innerHTML = FR[+el.getAttribute("data-hpe-t")];
   }
-  function openText(el, x, y, where, asIs) {
+  function openText(el, x, y, where, asIs, noFocus) {
     var kn = known.get(el);
     var made = el.hasAttribute("data-hpe-y");
     var n = el.getAttribute("data-hpe-t");
@@ -267,7 +267,7 @@
     editing = { el: el, base: el.innerHTML, shown: shown, align: undefined, tag: null };
     el.classList.add("hpe-editing");
     el.contentEditable = "true";
-    el.focus({ preventScroll: true });
+    if (!noFocus) el.focus({ preventScroll: true });
     caretAt(x, y, where);
     say("editing", { on: true, fonts: S.fonts || [] });
     tellState();
@@ -290,7 +290,7 @@
       },
       done: function (d) {
         renumber(d.block);
-        if (d.block) known.set(el, { k: d.block.k, key: d.block.key, src: d.block.src });
+        if (d.block) known.set(el, { k: d.block.k, key: d.block.key, src: d.block.src, v: d.v });
       },
     });
   }
@@ -362,8 +362,8 @@
       },
       done: function (d) {
         renumber(d.tail);
-        if (d.head) known.set(X, { k: d.head.k, key: d.head.key, src: d.head.src });
-        if (d.tail) known.set(Y, { k: d.tail.k, key: d.tail.key, src: d.tail.src });
+        if (d.head) known.set(X, { k: d.head.k, key: d.head.key, src: d.head.src, v: d.v });
+        if (d.tail) known.set(Y, { k: d.tail.k, key: d.tail.key, src: d.tail.src, v: d.v });
       },
     });
     openText(Y, null, null, "start");
@@ -416,7 +416,7 @@
       done: function (d) {
         renumber(d.block);
         known.delete(Y);
-        if (d.block) known.set(X, { k: d.block.k, key: d.block.key, src: d.block.src });
+        if (d.block) known.set(X, { k: d.block.k, key: d.block.key, src: d.block.src, v: d.v });
       },
     });
     openText(X, null, null, "end", true);
@@ -432,14 +432,22 @@
   }
   function reopenLater(el, at) {
     // a version made elsewhere is waiting: what was typed is saved, the version is drawn, and this text opens in it
-    // (where the person clicked) — so it is typed into as it is now, not as it was
+    // (where the person clicked) — so it is typed into as it is now, not as it was. The text is named by its number in
+    // a version the server has (the one this preview was drawn from, or the one this page's save of it made): the
+    // server finds where it went in the newest version, or says it is gone. Keys typed meanwhile are caught by the page.
     pendingReopen = el;
     if (editing) closeText(true, true);
     session = false;
+    say("reopen-start", {});
+    tellWhereNow();
     select(el, true);
     whenIdle(function () {
-      var id = ident(el) || {};
-      say("reopen", { k: id.k, key: id.key, tag: el.tagName.toLowerCase(), at: at });
+      var kn = known.get(el);
+      var mark = el.getAttribute("data-hpe-e");
+      var id = kn
+        ? { k: kn.k, key: kn.key, v: kn.v }
+        : mark != null ? { k: +mark, key: (EL[+mark] || {}).key, v: S.v } : null;
+      say("reopen", { k: id ? id.k : null, key: id ? id.key : null, v: id ? id.v : null, at: at });
       pendingReopen = null;
       tellDirty();
     });
@@ -698,8 +706,8 @@
         if (u) {
           if (editing.el.innerHTML === editing.base && editing.align === undefined && !editing.tag) {
             ev.preventDefault(); // nothing typed here to take back: the document's own undo (after Enter: the split)
+            say("key", { name: u }); // (before the text closes: closing may draw a waiting version)
             closeText(false);
-            say("key", { name: u });
           }
           return;
         }
@@ -766,6 +774,14 @@
     };
   }
   var lastWhere = "";
+  function tellWhereNow() {
+    clearTimeout(told);
+    var w = where();
+    var text = JSON.stringify(w);
+    if (text === lastWhere) return;
+    lastWhere = text;
+    say("where", w);
+  }
   function tellWhere() {
     clearTimeout(told);
     told = setTimeout(function () {
@@ -959,6 +975,22 @@
       // the page is about to download, send, switch tab, act on an element...: save what is typed, then say so
       if (editing) closeText(true);
       whenIdle(function () { say("flushed", {}); });
+    } else if (m.kind === "focus") {
+      // the page hands over the typing: take the focus, and type what was typed on the page meanwhile
+      if (editing) {
+        var keep = lastRange;
+        editing.el.focus({ preventScroll: true });
+        if (keep) {
+          var sl = getSelection();
+          sl.removeAllRanges();
+          sl.addRange(keep);
+        }
+        if (typeof m.text === "string" && m.text) {
+          document.execCommand("insertText", false, m.text.slice(0, 2000));
+          session = true;
+          tellDirty();
+        }
+      }
     } else if (m.kind === "waiting") {
       waiting = !!m.on;
     } else if (m.kind === "written") {
@@ -967,11 +999,6 @@
       cmd(String(m.name || ""), typeof m.value === "string" ? m.value : "");
     } else if (m.kind === "select") {
       var el = m.k == null ? null : byK(m.k, m.key || null);
-      if (!el && m.loose && m.k != null) {
-        // the text was changed by that version (its fingerprint is new): the element at that number, if it is the same kind
-        var at = byK(m.k, null);
-        if (at && at.tagName.toLowerCase() === m.tag) el = at;
-      }
       if (m.type && el && editMode) {
         // just put in (a new paragraph, a list, a table): typing starts in it, in its first text — with the keys the
         // person typed on the page while this was being drawn
@@ -982,13 +1009,11 @@
           px = box.left + m.at.dx;
           py = box.top + m.at.dy;
         }
-        if (first && !editing && openText(first, px, py, (m.at && m.at.where) || "start")) {
+        // opened without taking the focus: the page gives it (with what was typed meanwhile) only if the person has
+        // not gone on to something else on the page (the chat box…) — it decides when it hears this
+        if (first && !editing && openText(first, px, py, (m.at && m.at.where) || "start", false, true)) {
           el = first;
-          if (typeof m.text === "string" && m.text) {
-            document.execCommand("insertText", false, m.text.slice(0, 2000));
-            session = true;
-            tellDirty();
-          }
+          say("opened", {});
         }
       }
       select(el); // tell the page what is picked now (its number and fingerprint in this version)

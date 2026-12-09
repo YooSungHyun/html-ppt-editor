@@ -537,19 +537,52 @@ def test_the_request_tells_claude_of_every_kind_of_hand_edit(client):
 
     def el(tag, has):
         src = store.current(doc)
-        return next((k, e) for k, e in enumerate(htmldoc.elements(src)) if e.tag == tag and has in src[e.start : e.end])
+        return next(
+            (k, e)
+            for k, e in enumerate(htmldoc.elements(src))
+            if e.tag == tag and has in src[e.start : e.end]
+        )
 
     k, e = el("h2", "잘한 점")
-    t = client.post(f"/docs/{doc}/split", json={"k": k, "key": e.key, "head": "잘한 점", "tail": "", "as_p": True}, headers=ORIGIN).json()["tail"]
-    client.post(f"/docs/{doc}/block", json={"k": t["k"], "key": t["key"], "new": "새로 쓴 문단"}, headers=ORIGIN)
+    t = client.post(
+        f"/docs/{doc}/split",
+        json={"k": k, "key": e.key, "head": "잘한 점", "tail": "", "as_p": True},
+        headers=ORIGIN,
+    ).json()["tail"]
+    client.post(
+        f"/docs/{doc}/block", json={"k": t["k"], "key": t["key"], "new": "새로 쓴 문단"}, headers=ORIGIN
+    )
     k, e = el("h2", "아쉬운 점")
-    assert client.post(f"/docs/{doc}/props", json={"k": k, "key": e.key, "style": {"text-align": "center"}}, headers=ORIGIN).status_code == 200
+    assert (
+        client.post(
+            f"/docs/{doc}/props",
+            json={"k": k, "key": e.key, "style": {"text-align": "center"}},
+            headers=ORIGIN,
+        ).status_code
+        == 200
+    )
     k, e = el("h2", "2027 상반기")
-    assert client.post(f"/docs/{doc}/insert", json={"k": k, "key": e.key, "what": "table", "rows": 1, "cols": 2}, headers=ORIGIN).status_code == 200
+    assert (
+        client.post(
+            f"/docs/{doc}/insert",
+            json={"k": k, "key": e.key, "what": "table", "rows": 1, "cols": 2},
+            headers=ORIGIN,
+        ).status_code
+        == 200
+    )
     k, e = el("td", "")
-    assert client.post(f"/docs/{doc}/table", json={"k": k, "key": e.key, "op": "col_right"}, headers=ORIGIN).status_code == 200
+    assert (
+        client.post(
+            f"/docs/{doc}/table", json={"k": k, "key": e.key, "op": "col_right"}, headers=ORIGIN
+        ).status_code
+        == 200
+    )
     v = client.get(f"/docs/{doc}/source").json()
-    client.post(f"/docs/{doc}/source", json={"base": v["v"], "text": v["text"].replace("웹 버전 리뉴얼", "웹 버전 전면 리뉴얼")}, headers=ORIGIN)
+    client.post(
+        f"/docs/{doc}/source",
+        json={"base": v["v"], "text": v["text"].replace("웹 버전 리뉴얼", "웹 버전 전면 리뉴얼")},
+        headers=ORIGIN,
+    )
     text, _ = client.app.state.agent.request_text(doc, "표에 제목 행 넣어줘", None)
     hand = next(line for line in text.splitlines() if "그 사이 사람이 직접 고친 곳" in line)
     for said in ("문단 나눔", "새로 쓴 문단", "정렬 center", "표 넣음", "오른쪽에 열 넣음", "HTML 소스에서"):

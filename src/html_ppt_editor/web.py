@@ -194,6 +194,22 @@ def create_app(
             publish_version(doc_id, meta, "user")
         return (meta, changed), None
 
+    # ── the same element in the current version (the preview may be drawn from an older one) ──
+    @app.get("/docs/{doc_id}/locate")
+    def locate(doc_id: str, v: int, k: int, key: str):
+        meta = store.get(doc_id)
+        if not any(h["n"] == v for h in meta["hist"]):
+            return {"found": False}
+        try:
+            old = store.version_text(doc_id, v)
+        except OSError:
+            return {"found": False}
+        now = store.current(doc_id, meta)
+        got = htmldoc.map_element(old, now, k, key)
+        if got is None:
+            return {"found": False, "v": store.version(meta)}
+        return {"found": True, "k": got[0], "key": got[1], "v": store.version(meta)}
+
     # ── the HTML tab ──
     @app.get("/docs/{doc_id}/source")
     def get_source(doc_id: str, k: int | None = None, key: str = ""):
