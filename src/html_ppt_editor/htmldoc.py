@@ -1673,6 +1673,36 @@ def table_op(src: str, k: int, key: str, op: str) -> tuple[str, str, int | None]
     return out, did, _index_at(out, where(keep))
 
 
+# ── what a version changed, line by line (for "바뀐 곳 보기" under Claude's versions) ──
+DIFF_HUNKS = 8
+DIFF_LINES = 12
+DIFF_WIDTH = 240
+
+
+def line_diff(before: str, after: str) -> list[dict]:
+    """The changed lines between two versions → [{"at": first line in the new version, "old": [...], "new": [...]}].
+    data: blobs are shown as their placeholders; at most DIFF_HUNKS places, DIFF_LINES lines a side, long lines cut."""
+    import difflib
+
+    a = source_view(before).split("\n")
+    b = source_view(after).split("\n")
+
+    def cut(lines: list[str]) -> list[str]:
+        out = [ln if len(ln) <= DIFF_WIDTH else ln[:DIFF_WIDTH] + "…" for ln in lines[:DIFF_LINES]]
+        if len(lines) > DIFF_LINES:
+            out.append(f"…(이하 {len(lines) - DIFF_LINES}줄)")
+        return out
+
+    hunks = []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        hunks.append({"at": j1 + 1, "old": cut(a[i1:i2]), "new": cut(b[j1:j2])})
+        if len(hunks) == DIFF_HUNKS:
+            break
+    return hunks
+
+
 # ── the HTML tab: the source as text, and writing back only what changed ──
 # A browser's <textarea> gives its text back with LF line breaks only, and a person edits a few lines of a long
 # file. So the tab shows the folded source with LF, and applying compares lines: unchanged lines keep their exact

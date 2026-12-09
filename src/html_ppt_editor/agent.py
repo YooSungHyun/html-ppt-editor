@@ -387,8 +387,12 @@ class Agent:
                 except ValueError:
                     edits = None
 
+            seen: dict = {}
+
             def change(text: str):
-                return htmldoc.apply_edits(text, edits, node=self.node)
+                out, said_ = htmldoc.apply_edits(text, edits, node=self.node)
+                seen["before"], seen["after"] = text, out
+                return out, said_
 
             try:
                 meta, said, changed = await asyncio.to_thread(store.commit, doc_id, change, "ai", turn)
@@ -405,6 +409,7 @@ class Agent:
                     "by": "ai",
                     "what": meta["hist"][meta["head"]]["what"],
                     "can": store.can(meta),
+                    "diff": htmldoc.line_diff(seen["before"], seen["after"]),  # for 바뀐 곳 보기
                 },
             )
             return say("\n".join([*said, f"(지금 판 {v})"]))

@@ -67,6 +67,37 @@
     add(p);
     return p;
   }
+  function addDiff(after, hunks) {
+    // 바뀐 곳 보기: the lines a Claude version changed, before (−) and after (+)
+    var toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "diff-toggle";
+    toggle.textContent = "바뀐 곳 보기";
+    var box = document.createElement("div");
+    box.className = "diff";
+    box.hidden = true;
+    hunks.forEach(function (h) {
+      var at = document.createElement("div");
+      at.className = "diff-at";
+      at.textContent = h.at + "줄";
+      box.appendChild(at);
+      [["old", "− "], ["new", "+ "]].forEach(function (side) {
+        (h[side[0]] || []).forEach(function (ln) {
+          var d = document.createElement("div");
+          d.className = "diff-" + side[0];
+          d.textContent = side[1] + ln;
+          box.appendChild(d);
+        });
+      });
+    });
+    toggle.addEventListener("click", function () {
+      box.hidden = !box.hidden;
+      toggle.textContent = box.hidden ? "바뀐 곳 보기" : "바뀐 곳 닫기";
+    });
+    after.appendChild(document.createTextNode(" "));
+    after.appendChild(toggle);
+    after.parentNode.insertBefore(box, after.nextSibling);
+  }
   var TOOL = {
     html_outline: function () { return "문서 개요를 봄"; },
     html_read: function (i) { return "문서를 읽음" + (i ? " (" + i + ")" : ""); },
@@ -105,7 +136,10 @@
         line("step", (TOOL[e.name] || function () { return e.name; })(e.input));
         break;
       case "version":
-        if (e.by === "ai") line("version", "판 " + e.v); // what changed is on the step line above
+        if (e.by === "ai") {
+          var vline = line("version", "판 " + e.v); // what changed is on the step line above
+          if (Array.isArray(e.diff) && e.diff.length) addDiff(vline, e.diff);
+        }
         else if (e.by === "user") line("version", "판 " + e.v + " (손으로 고침)");
         else line("version", "판 " + e.v + "을(를) 보여 줌");
         showVersion(e.v, e.can);
@@ -241,6 +275,7 @@
     if (!m || m.hpe !== 1) return;
     if (m.kind === "ready") {
       frameDrawnV = m.v;
+      frame.setAttribute("data-ready", String(m.v)); // (the preview's bridge is listening: for the browser checks)
       if (typeof m.v === "number" && m.v !== frameV) {
         frameV = m.v; // what is really on screen
         setLabel(m.v, false);

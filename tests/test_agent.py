@@ -473,3 +473,38 @@ def test_cutting_the_end_of_a_long_text_is_not_called_formatting_only():
     assert "꾸밈" not in _tool_input(
         {"edits": [{"old": f"<p>{long_text}</p>", "new": f"<p>{long_text[:300]}</p>"}]}
     )
+
+
+def test_diff_of_a_claude_version_names_the_changed_lines_with_data_blobs_folded(tmp_path):
+    store, doc, agent, scripts, log = _setup(tmp_path)
+    blob_line = next(ln for ln in CARD.splitlines() if BASE64_RUN.search(ln))
+    first = blob_line.strip()[:30]
+    scripts.append(
+        [
+            ("init", "sess-1"),
+            (
+                "tool",
+                "html_edit",
+                {"edits": [{"old": "석 달 연속<br>늘었습니다", "new": "석 달 연속<br>올랐습니다"}]},
+            ),
+            ("result", 0.01),
+        ]
+    )
+    _run_turn(agent, doc, "제목 바꿔줘")
+    version = next(e for e in store.events(doc) if e["type"] == "version")
+    assert version["diff"] == [
+        {
+            "at": version["diff"][0]["at"],
+            "old": [next(ln for ln in CARD.splitlines() if "늘었습니다" in ln)],
+            "new": [
+                next(ln for ln in CARD.splitlines() if "늘었습니다" in ln).replace("늘었습니다", "올랐습니다")
+            ],
+        }
+    ]
+    # a change on the line that holds a data: blob shows its placeholder, never the base64
+    view = htmldoc.source_view(CARD)
+    holder = next(ln for ln in view.splitlines() if "⟦DATA#" in ln)
+    old = holder[holder.index("⟦") - 5 : holder.index("⟦")] if holder.index("⟦") >= 5 else first
+    hunks = htmldoc.line_diff(CARD, CARD.replace(blob_line, blob_line.replace(old, old + " ", 1)))
+    assert hunks and all(not BASE64_RUN.search(ln) for h in hunks for ln in h["old"] + h["new"])
+    assert any("⟦DATA#" in ln for h in hunks for ln in h["new"])

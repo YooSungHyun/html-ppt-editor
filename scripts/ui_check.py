@@ -234,8 +234,18 @@ def main() -> int:
                 check("B: after the reply the stop button is gone", page.locator("[data-stop]").is_hidden())
                 check(
                     "B: the version line names the version",
-                    page.locator(".ev.version").last.inner_text() == "판 1",
+                    page.locator(".ev.version").last.inner_text().split(" 바뀐 곳")[0] == "판 1",
                     page.locator(".ev.version").last.inner_text(),
+                )
+                page.locator(".diff-toggle").last.click()  # 바뀐 곳 보기
+                expect(page.locator(".diff").last).to_be_visible()
+                check(
+                    "S20: 바뀐 곳 보기 shows the old and the new title line",
+                    "늘었습니다"
+                    in " ".join(page.locator(".diff").last.locator(".diff-old").all_inner_texts())
+                    and "올랐습니다"
+                    in " ".join(page.locator(".diff").last.locator(".diff-new").all_inner_texts()),
+                    page.locator(".diff").last.inner_text()[:300],
                 )
                 page.screenshot(path=str(out / "B1-after-claude.png"))
                 v_hand = 2
@@ -810,8 +820,10 @@ def main() -> int:
                 page.goto(base + "/")
                 page.set_input_files("input[type=file]", str(path))
                 page.wait_for_url("**/docs/*")
-                expect(page.locator("iframe[data-frame]").content_frame.locator("body")).to_be_visible()
-                page.wait_for_timeout(600)
+                expect(page.locator("iframe[data-frame][data-ready]")).to_be_attached(
+                    timeout=15000
+                )  # the bridge listens
+                page.wait_for_timeout(300)
                 return page.url.rsplit("/", 1)[1], page.locator("iframe[data-frame]").content_frame
 
             def source(doc):

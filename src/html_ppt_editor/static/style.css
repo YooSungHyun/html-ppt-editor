@@ -194,3 +194,10 @@ body.editor { height: 100vh; display: flex; flex-direction: column; overflow: hi
 .insert-table input { width: 3.2em; font: inherit; padding: 2px 4px; }
 .table-ops { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; }
 .table-ops .picked-label { margin-right: 2px; }
+
+/* 바뀐 곳 보기 under Claude's versions */
+.diff-toggle { all: unset; margin-left: 6px; color: var(--blue-deep); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.diff { margin: 2px 0 10px; padding: 6px 8px; font: 12px/1.5 ui-monospace, "D2Coding", "Consolas", monospace; white-space: pre; overflow-x: auto; background: #f6f8fa; border: 1px solid var(--rule); border-radius: 4px; }
+.diff-at { color: var(--graphite); }
+.diff-old { color: #b42318; background: #fff1f0; }
+.diff-new { color: #1a7f37; background: #effbf1; }
