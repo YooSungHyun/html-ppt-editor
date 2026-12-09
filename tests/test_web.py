@@ -68,7 +68,7 @@ def test_pages_and_state(client):
     assert r.status_code == 303
     doc = r.headers["location"].rsplit("/", 1)[1]
     page = client.get(f"/docs/{doc}").text
-    assert f'src="/docs/{doc}/view/cardnews.html?v=0"' in page and 'sandbox="allow-scripts' in page
+    assert f'src="/docs/{doc}/view/cardnews.html?v=0&amp;mode=edit"' in page and 'sandbox="allow-scripts' in page
     state = client.get(f"/docs/{doc}/state").json()
     assert state["missing"] == ["img/night.jpg"] and state["v"] == 0 and state["encoding"] == "UTF-8"
     assert doc in client.get("/").text

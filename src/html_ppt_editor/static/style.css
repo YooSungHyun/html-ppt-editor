@@ -106,7 +106,7 @@ body.editor { height: 100vh; display: flex; flex-direction: column; overflow: hi
 .toolbar .tb-save:hover:not(:disabled) { background: var(--blue-deep); }
 .toolbar .tb-save:disabled { background: transparent; }
 .tb-sep { width: 1px; align-self: stretch; background: var(--rule); margin: 2px 3px; }
-.tb-note { margin-left: auto; color: var(--graphite); font-size: 12px; padding: 0 6px; }
+.tb-note { margin-left: auto; color: var(--graphite); font-size: 12px; padding: 0 6px; flex: 1 1 0; min-width: 8em; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* (one line: the preview below never jumps) */
 .widths { margin-left: auto; display: flex; gap: 2px; align-self: center; }
 .width { font-size: 12px; padding: 3px 9px; border-color: transparent; background: transparent; color: var(--graphite); }
 .width[aria-pressed="true"] { background: var(--blue-tint); color: var(--blue-deep); border-color: transparent; }

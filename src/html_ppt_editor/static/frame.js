@@ -14,7 +14,10 @@
   var FR = S.frags || [];
   var EL = S.elems || [];
   var root = document.documentElement;
-  var editMode = false;
+  // editing is on from the first moment when the page draws this for the 편집 tab (?mode=edit): a click made as soon
+  // as the preview appears is not lost while the page has not said so yet
+  var editMode = /[?&]mode=edit(&|$)/.test(location.search);
+  var userActed = false; // the person clicked here: a text the page meant to open for them does not override that
   var selected = null;
   var editing = null; // the open text: {el, base (its content when opened), shown, align, tag}
   var boxes = {}; // scrolled elements: k -> {k, key, l, t}
@@ -37,6 +40,7 @@
     ".hpe-sel{outline:2px solid #2F9BD6!important;outline-offset:2px}" +
     ".hpe-editing{outline:2px solid #2F9BD6!important;outline-offset:3px;background:rgba(223,241,250,.55)!important;cursor:text!important;min-height:1em}";
   (document.head || root).appendChild(style);
+  if (editMode) root.classList.add("hpe-edit");
 
   function stampOf(node, attr) {
     while (node && node.nodeType !== 1) node = node.parentNode;
@@ -308,7 +312,7 @@
     if (!noFocus) el.focus({ preventScroll: true });
     caretAt(x, y, where);
     aheadMark = caretChars(el); // (text the page still holds for the person goes here, in front of what is typed next)
-    say("editing", { on: true, fonts: S.fonts || [] });
+    say("editing", { on: true, fonts: S.fonts || [], focused: !noFocus }); // (focused: opened by the person's own click)
     tellState();
     return true;
   }
@@ -476,6 +480,7 @@
     // server finds where it went in the newest version, or says it is gone. Keys typed meanwhile are caught by the page.
     pendingReopen = el;
     closing = true; // until this preview is replaced (or the page says no new version is coming)
+    userActed = true;
     if (editing) closeText(true, true);
     session = false;
     say("reopen-start", {});
@@ -487,7 +492,8 @@
       var id = kn
         ? { k: kn.k, key: kn.key, v: kn.v }
         : mark != null ? { k: +mark, key: (EL[+mark] || {}).key, v: S.v } : null;
-      say("reopen", { k: id ? id.k : null, key: id ? id.key : null, v: id ? id.v : null, at: at });
+      // (ofV: the version that number and fingerprint belong to — every message's own v is this preview's version)
+      say("reopen", { k: id ? id.k : null, key: id ? id.key : null, ofV: id ? id.v : null, at: at });
       pendingReopen = null;
       tellDirty();
     });
@@ -652,12 +658,12 @@
   );
 
   // ── pointer and keys, in hand-editing mode only ────────────────────
-  document.addEventListener(
-    "click",
-    function (ev) {
+  function onClick(ev) {
       if (!editMode) return;
       var t = ev.target;
       if (editing && editing.el.contains(t) && t.tagName !== "IMG") return; // moving the caret
+      userActed = true;
+      say("clicked", {}); // at once: an action pressed before this click stops rather than hit what is clicked now
       ev.preventDefault();
       ev.stopPropagation();
       var block = t.tagName === "IMG" ? null : textBlock(t);
@@ -677,9 +683,18 @@
       }
       if (editing) closeText(true);
       select(stampOf(t, "data-hpe-e"));
-    },
-    true
-  );
+  }
+  document.addEventListener("click", onClick, true);
+  function replayEarly() {
+    // a click made before the preview had loaded (it had just appeared): it is the person's click, acted on now that
+    // the layout is the one they saw
+    window.__HPE_READY__ = true;
+    var early = window.__HPE_EARLY__;
+    window.__HPE_EARLY__ = null;
+    if (!early) return;
+    var at = document.elementFromPoint(early.x, early.y);
+    if (at) onClick({ target: at, clientX: early.x, clientY: early.y, preventDefault: function () {}, stopPropagation: function () {} });
+  }
   // right-click: the menu (속성 · 위로 · 아래로 · …) for the element under the pointer — in a text, its block (or a link)
   document.addEventListener(
     "contextmenu",
@@ -1059,6 +1074,12 @@
       cmd(String(m.name || ""), typeof m.value === "string" ? m.value : "");
     } else if (m.kind === "select") {
       var el = m.k == null ? null : byK(m.k, m.key || null);
+      if (m.restore && userActed) {
+        // the page restores its pick (or opens a text) after drawing, but the person has already clicked here: their
+        // pick wins — it is told back as the answer
+        if (!m.type) select(selected, false, true);
+        return;
+      }
       if (m.type && el && editMode) {
         // just put in (a new paragraph, a list, a table): typing starts in it, in its first text — with the keys the
         // person typed on the page while this was being drawn
@@ -1089,6 +1110,7 @@
     requestAnimationFrame(restore);
     [150, 400, 800, 1300, 2000].forEach(function (ms) { setTimeout(restore, ms); });
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { requestAnimationFrame(restore); });
+    replayEarly();
     // (a person may already be typing: the page learns the state as it is, not as it was when drawing began)
     say("ready", { fonts: S.fonts || [], dirty: lastDirty, hold: lastHold, open: !!editing });
     setTimeout(report, 900);

@@ -944,12 +944,12 @@ def test_finding_an_element_in_a_document_written_on_one_line_is_quick():
 
 
 def test_a_found_element_that_changed_must_still_read_like_the_one_clicked():
-    old = "<body><ul>\n<li>항목 가나다라</li>\n</ul></body>"
-    new = "<body><ul>\n<li>전혀 다른 내용입니다</li>\n<li>항목 가나다라 (고침)</li>\n</ul></body>"
+    # the same place, the same tags, but the words were all replaced (by Claude, say): not taken as the one clicked
+    old = '<body>\n<p class="x">처음에 있던 긴 문장입니다</p>\n<p>끝</p>\n</body>'
+    new = old.replace("처음에 있던 긴 문장입니다", "전혀 새로 쓴 다른 글")
     elems = htmldoc.elements(old)
-    k = next(k for k, e in enumerate(elems) if e.tag == "li")
-    found = htmldoc.map_element(old, new, k, elems[k].key)
-    assert (
-        found is None
-        or "가나다라" in new[htmldoc.elements(new)[found[0]].start : htmldoc.elements(new)[found[0]].end]
-    )
+    k = next(k for k, e in enumerate(elems) if 'class="x"' in old[e.start : e.end])
+    assert htmldoc.map_element(old, new, k, elems[k].key) is None
+    # a few words added: still the same text
+    grown = old.replace("처음에 있던 긴 문장입니다", "처음에 있던 긴 문장입니다 (덧붙임)")
+    assert htmldoc.map_element(old, grown, k, elems[k].key) is not None

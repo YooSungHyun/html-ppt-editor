@@ -26,6 +26,15 @@ _HEAD = re.compile(r"<head\b[^>]*>", re.I)
 _BODY_END = re.compile(r"</body\s*>", re.I)
 
 HOOK = """<script data-hpe>(function(){
+if(/[?&]mode=edit(&|$)/.test(location.search)){
+ /* 편집: until the preview has loaded (pictures included: the layout is then the one the person sees), a click is kept
+    and the bridge acts on it then; the press does not take the keyboard from the page, which keeps what is typed */
+ window.__HPE_EARLY__=null;
+ addEventListener('mousedown',function(e){if(window.__HPE_READY__)return;e.preventDefault();e.stopPropagation();
+  try{parent.postMessage({hpe:1,kind:'early-click'},'*');}catch(err){}},true);
+ addEventListener('click',function(e){if(window.__HPE_READY__)return;
+  window.__HPE_EARLY__={x:e.clientX,y:e.clientY};e.preventDefault();e.stopPropagation();},true);
+}
 var E=window.__HPE_ERRORS__=[],F=window.__HPE_FAILED__=[];
 addEventListener('error',function(e){var t=e.target;
  if(t&&t!==window&&t.tagName){var u=t.currentSrc||t.src||t.href||'';if(u&&F.indexOf(u)<0&&F.length<20)F.push(String(u).slice(0,300));}

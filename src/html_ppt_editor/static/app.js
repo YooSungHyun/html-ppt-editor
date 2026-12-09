@@ -246,7 +246,7 @@
       if (!sourceDirty) loadSource();
       else sourceNote.textContent = "그 사이 문서가 바뀌었습니다(판 " + v + ") — 지금 적용하면 거절됩니다. 고친 것을 복사해 두고 다시 불러오세요.";
     }
-    if (!mine[v]) foreign = true;
+    if (!mine[v] && !writesInFlight) foreign = true;
     if (sourceDoneV != null && v !== sourceDoneV) sourceDone = sourceDoneV = null;
     if (v !== frameV && !hold && !reopening) redraw(false); // while the person is typing, it is drawn when the text closes
     showWaiting();
@@ -259,15 +259,17 @@
     void label.offsetWidth;
     label.classList.add("bump");
   }
+  var outgoing = null; // the preview being replaced: {v, until}
   function redraw(again) {
     toFrame({ kind: "closing" }); // a text clicked in the old preview now opens in the new one
+    outgoing = { v: frameDrawnV, until: Date.now() + 5000 };
     redrawing = true;
     // the preview always loads the server's current version; draw it, and let the frame's ready message confirm
     frameV = latestV;
     setLabel(latestV, true);
     var v = latestV;
     saveView().finally(function () {
-      frame.src = S.frame + "?v=" + v + (again ? "&r=" + Date.now() : "");
+      frame.src = S.frame + "?v=" + v + (tab === "edit" ? "&mode=edit" : "") + (again ? "&r=" + Date.now() : "");
     });
   }
   function saveView() {
@@ -282,13 +284,25 @@
     if (frame.contentWindow) frame.contentWindow.postMessage(message, "*");
   }
   window.addEventListener("message", function (ev) {
-    if (ev.source !== frame.contentWindow) return; // only our frame, and only these kinds
+    if (ev.source !== frame.contentWindow) {
+      // only our frame, and only these kinds — except a click in the preview being replaced (its messages come from a
+      // window the page can no longer name): its reopen requests, for a few seconds, from that very version
+      var mm = ev.data;
+      var late = outgoing && Date.now() < outgoing.until && mm && mm.hpe === 1 && mm.v === outgoing.v;
+      if (!late || !/^(clicked|reopen-start|reopen)$/.test(mm.kind)) return;
+    }
     var m = ev.data;
     if (!m || m.hpe !== 1) return;
     if (m.kind === "ready") {
       frameDrawnV = m.v;
       redrawing = false;
-      if (heldUntil > Date.now()) aheadBox.focus({ preventScroll: true }); // (still holding: keys stay in the box)
+      if (notFoundAhead) {
+        // the clicked text was not found: the new version is drawn now; what was typed meanwhile is shown, not put anywhere
+        notFoundAhead = false;
+        var typedNF = takeTypeAhead();
+        stopTypeAhead();
+        flash("누른 글을 새 판에서 확실히 찾지 못했습니다(지워졌거나, 똑같은 글이 여럿 있어 어느 것인지 모릅니다) — 새 판에서 쓸 곳을 다시 눌러 주세요." + (typedNF.trim() ? " 그동안 친 글(넣지 않았습니다): «" + typedNF.trim() + "»" : ""));
+      }
       frame.setAttribute("data-ready", String(m.v)); // (the preview's bridge is listening: for the browser checks)
       if (typeof m.v === "number" && m.v !== frameV) {
         frameV = m.v; // what is really on screen
@@ -305,7 +319,7 @@
         // typing starts in it unless the person has gone on elsewhere on the page meanwhile (the chat box…)
         var away = document.activeElement && document.activeElement !== document.body && document.activeElement !== frame && document.activeElement !== aheadBox;
         var typing = reselectType && tab === "edit" && !away;
-        toFrame({ kind: "select", k: reselect, key: reselectKey, reveal: true, type: typing, at: reselectAt });
+        toFrame({ kind: "select", k: reselect, key: reselectKey, reveal: true, type: typing, at: reselectAt, restore: true });
         if (away) stopTypeAhead();
         reselect = null;
         reselectKey = null;
@@ -313,21 +327,27 @@
         reselectAt = null;
       } else if (picked && picked.k != null) {
         // the same element in the new version: by its number when only this page changed the document, else by its fingerprint
-        toFrame({ kind: "select", k: picked.k, key: foreign ? picked.key : null });
+        toFrame({ kind: "select", k: picked.k, key: foreign ? picked.key : null, restore: true });
       } else drawn();
       foreign = false;
     } else if (m.kind === "select") {
-      if (!m.byPage) pickSeq++; // the person picked something (not the page picking it again after a redraw)
       setPicked(m.el && m.el.k != null ? m.el : null);
       setOpsBusy(false);
       drawn();
+    } else if (m.kind === "early-click") {
+      // a click in the preview before it has loaded: the page keeps what is typed until the click is acted on
+      pickSeq++;
+      if (!typeAhead) startTypeAhead();
+      else aheadBox.focus({ preventScroll: true });
+    } else if (m.kind === "clicked") {
+      pickSeq++; // the person clicked in the preview (an action pressed before this stops instead of hitting it)
     } else if (m.kind === "editing") {
       frameOpen = !!m.on;
       showToolbar();
-      if (m.on && heldUntil > Date.now() && typeAhead) {
-        // the person opened a text after one was not found: what they typed meanwhile goes in here
-        var held = aheadBox.value;
-        heldUntil = 0;
+      if (m.on && m.focused && typeAhead && !notFoundAhead && !aheadSent) {
+        // the person opened a text themselves while keys were being kept for one: they go in here, in front of what
+        // is typed there next
+        var held = takeTypeAhead();
         stopTypeAhead();
         if (held) toFrame({ kind: "type", text: held });
       }
@@ -465,13 +485,20 @@
     });
   }
   // the preview's saves, sent one at a time (the preview waits for each answer before the next)
+  var writesInFlight = 0; // this page's own saves on their way: a version arriving now is most likely one of them
   function relay(m) {
     var path = { block: "/block", split: "/split", join: "/join" }[m.op];
     if (!path || !m.body || typeof m.body !== "object") return;
+    writesInFlight++;
     post(path, m.body)
+      .finally(function () {
+        writesInFlight--;
+        setTimeout(showWaiting, 0);
+      })
       .then(function (d) {
         if (typeof d.v === "number") {
           mine[d.v] = true;
+          if (typeof d.prev === "number" && d.prev !== frameV) foreign = true; // another version came in between
           if (d.prev === frameV) {
             frameV = d.v; // the preview already shows it: no redraw
             setLabel(d.v, d.changed !== false && d.v !== latestV);
@@ -490,9 +517,10 @@
     reselect = reselectKey = reselectAt = null;
     reselectType = false;
     reopening = true;
-    var ok = typeof m.k === "number" && typeof m.key === "string" && typeof m.v === "number";
+    var ofV = typeof m.ofV === "number" ? m.ofV : m.v;
+    var ok = typeof m.k === "number" && typeof m.key === "string" && typeof ofV === "number";
     var ask = ok
-      ? fetch(base + "/locate?v=" + m.v + "&k=" + m.k + "&key=" + encodeURIComponent(m.key)).then(function (r) { return r.json(); })
+      ? fetch(base + "/locate?v=" + ofV + "&k=" + m.k + "&key=" + encodeURIComponent(m.key)).then(function (r) { return r.json(); })
       : Promise.resolve({ found: false });
     ask
       .catch(function () { return { found: false }; })
@@ -502,10 +530,12 @@
         if (!d.found) {
           // gone, or not sure (an identical twin, or changed beyond recognition): nothing is opened for it. What the
           // person types is kept and goes into the next text they open in the new version.
-          toolbarNote("누른 글을 새 판에서 확실히 찾지 못했습니다(지워졌거나, 똑같은 글이 여럿) — 새 판에서 쓸 곳을 다시 누르세요. 그동안 친 글은 거기에 넣습니다.");
-          holdAhead();
+          notFoundAhead = true; // said when the new version is drawn (with what was typed until then)
           if (frameDrawnV !== latestV && !redrawing) redraw(false);
-          else if (!redrawing) toFrame({ kind: "closing", on: false });
+          else if (!redrawing) {
+            toFrame({ kind: "closing", on: false });
+            sayNotFound();
+          }
           return;
         }
         if (frameDrawnV !== latestV || redrawing) {
@@ -518,20 +548,20 @@
           return;
         }
         toFrame({ kind: "closing", on: false });
-        toFrame({ kind: "select", k: d.k, key: d.key, reveal: true, type: true, at: m.at && typeof m.at === "object" ? m.at : null });
+        toFrame({ kind: "select", k: d.k, key: d.key, reveal: true, type: true, at: m.at && typeof m.at === "object" ? m.at : null, restore: true });
       });
   }
-  var heldUntil = 0; // the box keeps what is typed until the person opens a text (after a text was not found)
-  function holdAhead() {
-    if (!typeAhead) startTypeAhead();
-    typeAhead.until = Date.now() + 60000;
-    heldUntil = typeAhead.until;
-    aheadBox.focus({ preventScroll: true });
+  var notFoundAhead = false;
+  function sayNotFound() {
+    notFoundAhead = false;
+    var typed = takeTypeAhead();
+    stopTypeAhead();
+    flash("누른 글을 새 판에서 확실히 찾지 못했습니다(지워졌거나, 똑같은 글이 여럿 있어 어느 것인지 모릅니다) — 다시 눌러 주세요." + (typed.trim() ? " 그동안 친 글(넣지 않았습니다): «" + typed.trim() + "»" : ""));
   }
   // a version made elsewhere waits while the person types: say so above the preview
   function showWaiting() {
-    var waiting = (hold || reopening) && latestV !== frameV;
-    if (waiting) tbNote.textContent = "새 판(판 " + latestV + ")이 와 있습니다 — 저장을 누르거나 다른 곳(다른 글도)을 누르면 보입니다.";
+    var waiting = (hold || reopening) && latestV !== frameV && !writesInFlight;
+    if (waiting) tbNote.textContent = "새 판(판 " + latestV + ") 기다림 — 저장하거나 다른 곳을 누르면 보입니다";
     else if (/^새 판/.test(tbNote.textContent)) tbNote.textContent = frameOpen ? "" : tbNoteText;
     if (waiting !== waitingSent) {
       waitingSent = waiting;
@@ -541,15 +571,23 @@
   // what is typed right after 삽입, while the preview draws the new block: an off-screen box on the page takes it
   // (Hangul composition included), and it is typed into the block when the block opens
   var aheadBox = $("[data-type-ahead]");
+  var aheadTimer = null;
   function startTypeAhead() {
     aheadBox.value = "";
     aheadBox.focus({ preventScroll: true });
     typeAhead = { box: aheadBox, until: Date.now() + 10000 };
-    setTimeout(stopTypeAhead, 10000);
+    clearTimeout(aheadTimer);
+    aheadTimer = setTimeout(function () {
+      // nothing opened in time: what was kept is shown (not lost silently), and the box lets go
+      var left = typeAhead ? aheadBox.value : "";
+      stopTypeAhead();
+      if (left.trim()) flash("열 글이 정해지지 않아 넣지 못한 글: «" + left.trim() + "»");
+    }, 10000);
   }
   function stopTypeAhead() {
-    // the insert failed or took too long: the box lets go (what it held is not typed anywhere)
+    clearTimeout(aheadTimer);
     typeAhead = null;
+    aheadSent = null;
     aheadBox.value = "";
     if (document.activeElement === aheadBox) aheadBox.blur();
   }

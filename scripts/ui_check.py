@@ -317,6 +317,7 @@ def main() -> int:
             frame = page.locator("iframe[data-frame]").content_frame
             frame.locator("li", has_text="주말 방문이").click()
             expect(page.locator("[data-picked]")).to_be_visible()
+            expect(page.locator("[data-picked-tag]")).to_have_text("<li>", timeout=10000)  # (C's undo may still be drawing)
             check("D: the picked element is shown", "<li>" in page.locator("[data-picked-tag]").inner_text())
             check("D: no picture button for a list item", page.locator('[data-op="image"]').is_hidden())
             check("D: no stop button while nothing runs", page.locator("[data-stop]").is_hidden())
@@ -1576,28 +1577,30 @@ def main() -> int:
             page.wait_for_timeout(100)
             page.keyboard.type(" 둘")
             page.keyboard.insert_text(" 셋")
-            expect(page.locator("[data-toolbar-note]")).to_contain_text("다시 누르세요", timeout=10000)
+            expect(page.locator(".ev.error", has_text="다시 눌러 주세요")).to_be_visible(timeout=10000)
+            told = page.locator(".ev.error").last.inner_text()
             frame = page.locator("iframe[data-frame]").content_frame
             expect(frame.locator("hr")).to_be_visible(timeout=10000)  # the waiting version is drawn
             page.wait_for_timeout(400)
-            frame.locator("#b p.foot").click()  # clicked again in the new version: the kept keys go in here
+            frame.locator("#b p.foot").click()  # clicked again in the new version
             page.wait_for_timeout(300)
+            page.keyboard.press("End")
             page.keyboard.type(" 넷")
             page.wait_for_timeout(300)
             page.click('[data-cmd="save"]')
-            got = wait_source(doc_r2, lambda t: "같은 꼬리말 둘 셋 넷" in t, "V2h-1")
+            got = wait_source(doc_r2, lambda t: "같은 꼬리말 넷" in t, "V2h-1")
             want = (
                 rep_src.replace("<p>첫 본문</p>", "<p>첫 본문 하나</p>")
                 .replace("<h2>첫 장</h2>", "<h2>첫 장</h2><hr>")
                 .replace(
                     '<p>둘째 본문</p><p class="foot">같은 꼬리말</p>',
-                    '<p>둘째 본문</p><p class="foot">같은 꼬리말 둘 셋 넷</p>',
+                    '<p>둘째 본문</p><p class="foot">같은 꼬리말 넷</p>',
                 )
             )
             check(
-                "V2j: a repeated footer clicked while a version waits is not guessed; the keys typed go into the footer clicked again",
-                got == want,
-                got[got.find("<section") :][:400],
+                "V2k: a repeated footer clicked while a version waits is not guessed; the person is told, with what they typed",
+                got == want and "둘 셋" in told,
+                got[got.find("<section") :][:400] + " | " + told[:160],
             )
             # a text the waiting version removed: nothing else opens, the person is told, and what they typed goes into
             # the next text they open
@@ -1620,22 +1623,20 @@ def main() -> int:
             frame.locator("#c p", has_text="지울 문단").click()
             page.wait_for_timeout(100)
             page.keyboard.type(" 다섯")
-            expect(page.locator("[data-toolbar-note]")).to_contain_text("찾지 못했습니다", timeout=10000)
+            expect(page.locator(".ev.error", has_text="찾지 못했습니다").last).to_contain_text(
+                "다섯", timeout=10000
+            )
             frame = page.locator("iframe[data-frame]").content_frame
             expect(frame.locator("#c p", has_text="지울 문단")).to_have_count(0, timeout=10000)
-            mid = source(doc_r2)
             page.wait_for_timeout(500)
-            frame.locator("#c h2").click()
-            page.keyboard.press("End")
-            page.wait_for_timeout(300)
-            page.click('[data-cmd="save"]')
-            got = wait_source(doc_r2, lambda t: "다섯" in t, "V2h-2")
+            got = source(doc_r2)
+            gone_focus = page.evaluate("() => document.activeElement.hasAttribute('data-type-ahead')")
             check(
-                "V2h/V2j: a text the waiting version removed opens nothing; the person is told, and the keys go into the text opened next",
-                "다섯" not in mid
+                "V2h/V2k: a text the waiting version removed opens nothing; the person is told with what they typed (put nowhere), and the page lets go of the keyboard",
+                "다섯" not in got
                 and "지울 문단" not in got
                 and "<h2>둘째 장!</h2>" in got
-                and "<h2>셋째 장 다섯</h2>" in got,
+                and not gone_focus,
                 got[got.find('id="c"') :][:120],
             )
             page.unroute("**/locate*", slow)
@@ -1714,6 +1715,72 @@ def main() -> int:
                 "V2i: a correction click while the first lookup is on its way: the words go to the text clicked last",
                 "<p>둘째 본문 정정</p>" in got and "<p>첫 본문 하나</p>" in got and got.count("정정") == 1,
                 got[got.find("<section") :][:300],
+            )
+
+            # V2k: the correction click made as the new preview appears (pictures still loading, 300 ms latency): a plain
+            # mouse click at the second text's place, 300 ms after the redraw began — the words go there
+            ez_html = (
+                '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>그림 덱</title></head><body>\n'
+                '<section id="a"><h2>첫 장</h2><p>첫 본문</p><img src="img/a.png" width="40"></section>\n'
+                '<section id="b"><h2>둘째 장</h2><p>둘째 본문</p><img src="img/b.png" width="40"></section>\n</body></html>\n'
+            )
+            ez_file = Path(data) / "early.zip"
+            with zipfile.ZipFile(ez_file, "w") as z:
+                z.writestr("deck/index.html", ez_html)
+                z.writestr("deck/img/a.png", PNG_RED)
+                z.writestr("deck/img/b.png", PNG_RED)
+            doc_ez, frame = upload(ez_file)
+
+            def ez_source():
+                return page.evaluate(
+                    "async (doc) => (await (await fetch(`/docs/${doc}/source`)).json()).text", doc_ez
+                )
+
+            box_b = frame.locator("#b h2").bounding_box()
+            frame.locator("#b p").click()
+            page.keyboard.press("End")
+            page.keyboard.type("?")
+            now = ez_source()
+            ke, ee = next(
+                (k, e)
+                for k, e in enumerate(hd.elements(now))
+                if e.tag == "h2" and "첫 장" in now[e.start : e.end]
+            )
+            page.evaluate(
+                "async ([doc, k, key]) => fetch(`/docs/${doc}/block`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({k, key, new: '첫 장 (F 탭)'})})",
+                [doc_ez, ke, ee.key],
+            )
+            page.wait_for_timeout(600)
+            cdp.send(
+                "Network.emulateNetworkConditions",
+                {"offline": False, "latency": 300, "downloadThroughput": -1, "uploadThroughput": -1},
+            )
+            old_src = page.locator("iframe[data-frame]").get_attribute("src")
+            frame.locator("#a p").click()  # the wrong one
+            page.wait_for_function(
+                "(old) => document.querySelector('iframe[data-frame]').getAttribute('src') !== old",
+                arg=old_src,
+                timeout=15000,
+            )
+            page.wait_for_timeout(300)  # the new preview is just appearing
+            page.mouse.click(
+                box_b["x"] + 30, box_b["y"] + box_b["height"] / 2
+            )  # no waiting for it: a person's click
+            page.wait_for_timeout(400)
+            page.keyboard.type(" 추가")
+            page.wait_for_timeout(2500)
+            cdp.send(
+                "Network.emulateNetworkConditions",
+                {"offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1},
+            )
+            page.click('[data-cmd="save"]')
+            page.wait_for_timeout(1500)
+            got = ez_source()
+            check(
+                "V2k: a correction click made as the new preview appears (pictures loading, slow network): the words go to it",
+                "추가" in got[got.find('id="b"') :][:80]
+                and "추가" not in got[got.find('id="a"') : got.find('id="b"')],
+                got[got.find("<section") :][:240],
             )
 
             # two formats in a row on the same words (back on the slides document)
