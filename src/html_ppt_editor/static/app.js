@@ -586,7 +586,7 @@
   // ── the picked element ────────────────────────────────────────────
   var imageMode = "image";
   function setOpsBusy(on) {
-    document.querySelectorAll("[data-op],[data-ins]").forEach(function (b) { b.disabled = on; });
+    document.querySelectorAll("[data-op],[data-ins],[data-tbl]").forEach(function (b) { b.disabled = on; });
   }
   function showPath(el) {
     // body › div.deck › section.card › h2 — each step that can be picked is a button (the parent, and its parents)
@@ -627,6 +627,7 @@
     var box = $("[data-picked]");
     box.hidden = !el;
     if (!el || !same) propsBox.hidden = true;
+    $("[data-table-ops]").hidden = !(el && el.cell);
     if (!el) return;
     $("[data-picked-tag]").textContent = "<" + el.tag + ">";
     $("[data-picked-text]").textContent = el.text || "";
@@ -704,6 +705,22 @@
   document.addEventListener("mousedown", function (ev) {
     var d = $("[data-insert]");
     if (d && d.open && !d.contains(ev.target)) d.open = false;
+  });
+
+  // ── table rows and columns, for the cell picked (or something in it) ──
+  document.querySelectorAll("[data-tbl]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      if (!picked) return;
+      var op = b.getAttribute("data-tbl");
+      setOpsBusy(true);
+      flush(true)
+        .then(function () { return post("/table", { k: picked.k, key: picked.key, op: op }); })
+        .then(function (d) {
+          if (typeof d.v === "number") mine[d.v] = true;
+          reselect = d.select;
+        })
+        .catch(function (err) { setOpsBusy(false); flash(err.message); });
+    });
   });
 
   // ── properties (속성): by kind of element, as Namo's dialogs; only what was changed is sent ──

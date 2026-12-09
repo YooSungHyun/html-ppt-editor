@@ -763,3 +763,61 @@ def test_insert_after_an_inline_element_goes_after_its_paragraph_and_inside_a_li
     assert "<p>앞 <b>굵게</b> 뒤</p><ol>\n  <li></li>\n</ol><ul>" in out
     with pytest.raises(htmldoc.DocError):
         htmldoc.insert_after(src, k, e.key, "table", rows=99, cols=2)
+
+
+# ── table rows and columns ──
+TABLE = (
+    "<body>\n<table>\n  <thead>\n    <tr><th>분기</th><th>매출</th></tr>\n  </thead>\n  <tbody>\n"
+    '    <tr class="r"><td id="c1">1분기</td><td><b>120</b></td></tr>\n  </tbody>\n</table>\n</body>'
+)
+
+
+def test_table_rows_repeat_the_row_with_empty_cells_and_without_ids():
+    k, e = _el(TABLE, "b")  # something inside a cell
+    out, did, sel = htmldoc.table_op(TABLE, k, e.key, "row_below")
+    assert (
+        '<tr class="r"><td id="c1">1분기</td><td><b>120</b></td></tr>\n    <tr class="r"><td></td><td></td></tr>\n'
+        in out
+    )
+    assert (
+        "아래에 행" in did
+        and htmldoc.elements(out)[sel].tag == "td"
+        and "<b>120</b>" in out[htmldoc.elements(out)[sel].start :][:20]
+    )
+    out, _, _ = htmldoc.table_op(TABLE, k, e.key, "row_above")
+    assert '<tbody>\n    <tr class="r"><td></td><td></td></tr>\n    <tr class="r"><td id="c1">' in out
+    out, _, _ = htmldoc.table_op(TABLE, k, e.key, "row_del")
+    assert "1분기" not in out and "<th>분기</th>" in out and "    <tr" in out
+
+
+def test_a_column_puts_a_th_in_the_head_and_a_td_in_the_body():
+    k, e = _el(TABLE, "td", "1분기")
+    out, _, sel = htmldoc.table_op(TABLE, k, e.key, "col_right")
+    assert "<tr><th>분기</th><th></th><th>매출</th></tr>" in out
+    assert '<tr class="r"><td id="c1">1분기</td><td></td><td><b>120</b></td></tr>' in out
+    assert htmldoc.elements(out)[sel].tag == "td" and "1분기" in out[htmldoc.elements(out)[sel].start :][:20]
+    out, _, sel = htmldoc.table_op(TABLE, k, e.key, "col_left")
+    assert "<tr><th></th><th>분기</th>" in out and '<tr class="r"><td></td><td id="c1">1분기' in out
+    assert "1분기" in out[htmldoc.elements(out)[sel].start :][:20]  # the picked cell stays picked
+    out, _, _ = htmldoc.table_op(TABLE, k, e.key, "col_del")
+    assert "<tr><th>매출</th></tr>" in out and '<tr class="r"><td><b>120</b></td></tr>' in out
+
+
+def test_table_ops_refuse_merged_cells_and_the_last_row_or_column():
+    merged = '<body><table><tr><td rowspan="2">a</td><td>b</td></tr><tr><td>c</td></tr></table></body>'
+    k, e = _el(merged, "td", ">b<")
+    with pytest.raises(htmldoc.DocError, match="rowspan"):
+        htmldoc.table_op(merged, k, e.key, "col_left")
+    one = "<body><table><tr><td>a</td></tr></table></body>"
+    k, e = _el(one, "td")
+    with pytest.raises(htmldoc.DocError, match="마지막 열"):
+        htmldoc.table_op(one, k, e.key, "col_del")
+    with pytest.raises(htmldoc.DocError, match="마지막 행"):
+        htmldoc.table_op(one, k, e.key, "row_del")
+    k, e = _el(one, "table")
+    out, _, _ = htmldoc.table_op(one, *_el(one, "td")[:1], _el(one, "td")[1].key, "row_below")
+    assert out == "<body><table><tr><td>a</td></tr><tr><td></td></tr></table></body>"
+    with pytest.raises(htmldoc.DocError, match="칸"):
+        htmldoc.table_op(
+            "<body><p>x</p></body>", 0, htmldoc.elements("<body><p>x</p></body>")[0].key, "row_below"
+        )

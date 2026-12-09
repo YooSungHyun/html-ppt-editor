@@ -116,7 +116,8 @@
       alt: el.getAttribute("alt") || "", href: el.tagName === "A" ? el.getAttribute("href") || "" : "",
       link: around ? around.getAttribute("href") || "" : "",
     };
-    return { k: id.k, key: id.key, tag: el.tagName.toLowerCase(), text: text.slice(0, 80), img: el.tagName === "IMG", path: path.slice(-8), props: props };
+    var cell = el.closest ? el.closest("td,th") : null; // in a table cell: the table's rows and columns can be changed
+    return { k: id.k, key: id.key, tag: el.tagName.toLowerCase(), text: text.slice(0, 80), img: el.tagName === "IMG", path: path.slice(-8), props: props, cell: !!cell };
   }
 
   function select(el, quiet) {

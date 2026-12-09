@@ -20,6 +20,7 @@ import html
 import re
 import urllib.parse
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
@@ -1550,6 +1551,126 @@ def insert_after(
         new = src[: node.end] + text + src[node.end :]  # type: ignore[index]
     did = f"<{node.tag}> '{plain(src[node.start : node.end], 40)}' 뒤에 {INSERTS[what]} 넣음"  # type: ignore[index]
     return new, did, _index_at(new, at)  # type: ignore[arg-type]
+
+
+# ── table rows and columns (Namo's 표 메뉴); merging cells is left to Claude ──
+TABLE_OPS = {
+    "row_above": "위에 행 넣음", "row_below": "아래에 행 넣음", "row_del": "행 지움",
+    "col_left": "왼쪽에 열 넣음", "col_right": "오른쪽에 열 넣음", "col_del": "열 지움",
+}  # fmt: skip
+_SPAN = re.compile(r"\s(?:rowspan|colspan)\s*=\s*[\"']?\s*0*(?:[2-9]|\d{2,})", re.I)
+
+
+def _edit_all(src: str, edits: list[tuple[int, int, str]]) -> tuple[str, Callable[[int], int]]:
+    """Replace spans of the source (start, end, text) at once → (new source, where a position of the old source is now)."""
+    out, last = [], 0
+    for a, b, text in sorted(edits):
+        out.append(src[last:a])
+        out.append(text)
+        last = b
+    out.append(src[last:])
+
+    def where(pos: int) -> int:
+        return pos + sum(
+            len(t) - (b - a) for a, b, t in edits if b <= pos
+        )  # (put in right before it: it moves on)
+
+    return "".join(out), where
+
+
+def table_op(src: str, k: int, key: str, op: str) -> tuple[str, str, int | None]:
+    """A row or a column of the table around picked element k (a cell, or something in a cell) → (new source, what was
+    done, the cell to keep picked). New cells repeat their neighbour's start tag (without id) and are empty; a new row
+    repeats its neighbour row with its cells emptied. The rest of the source stays byte for byte."""
+    if op not in TABLE_OPS:
+        raise DocError("모르는 표 연산입니다.")
+    e = locate_element(src, k, key)
+    nodes = parse(src)
+    i: int | None = e.node
+    while i is not None and nodes[i].tag not in ("td", "th"):
+        i = nodes[i].parent
+    if i is None:
+        raise DocError("표의 칸(또는 칸 안의 것)을 골라 주세요.")
+    cell = nodes[i]
+    tr_i = cell.parent
+    if tr_i is None or nodes[tr_i].tag != "tr":
+        raise DocError("이 칸의 행을 찾지 못했습니다.")
+
+    def table_of(n: int) -> int | None:
+        j = nodes[n].parent
+        while j is not None and nodes[j].tag != "table":
+            j = nodes[j].parent
+        return j
+
+    t_i = table_of(tr_i)
+    rows = [j for j, n in enumerate(nodes) if n.tag == "tr" and table_of(j) == t_i and n.end is not None]
+    cells = {r: [c for c in nodes[r].children if nodes[c].tag in ("td", "th")] for r in rows}
+    table = nodes[t_i] if t_i is not None else None
+    if table is not None and _SPAN.search(
+        "".join(src[nodes[c].start : nodes[c].open_end] for r in rows for c in cells[r])
+    ):
+        raise DocError(
+            "칸이 합쳐진 표(rowspan·colspan)는 여기서 행·열을 바꾸지 않습니다 — Claude 에게 부탁해 주세요."
+        )
+    col = cells[tr_i].index(i)
+    if op.startswith("col") and len({len(cells[r]) for r in rows}) != 1:
+        raise DocError("행마다 칸 수가 달라 열을 맞출 수 없습니다 — Claude 에게 부탁해 주세요.")
+    nl = _newline(src)
+
+    def empty_cell(c: int) -> str:
+        n = nodes[c]
+        return set_attr(src[n.start : n.open_end], "id", None) + src[n.close_start : n.end]  # type: ignore[index]
+
+    edits: list[tuple[int, int, str]] = []
+    keep = cell.start
+    if op in ("row_above", "row_below"):
+        tr = nodes[tr_i]
+        parts, last = [], tr.start
+        for c in cells[tr_i]:
+            n = nodes[c]
+            parts.append(src[last : n.start])
+            parts.append(empty_cell(c))
+            last = n.end  # type: ignore[assignment]
+        parts.append(src[last : tr.end])
+        row = (
+            set_attr("".join(parts)[: tr.open_end - tr.start], "id", None)
+            + "".join(parts)[tr.open_end - tr.start :]
+        )
+        own = _own_line(src, tr.start, tr.end)  # type: ignore[arg-type]
+        indent = src[own[0] : tr.start] if own else ""
+        if op == "row_above":
+            edits.append((tr.start, tr.start, row + (nl + indent if own else "")))
+        else:
+            edits.append((tr.end, tr.end, (nl + indent if own else "") + row))  # type: ignore[arg-type]
+    elif op == "row_del":
+        if len(rows) == 1:
+            raise DocError("표의 마지막 행은 지울 수 없습니다 — 표를 지우려면 표를 골라 삭제하세요.")
+        tr = nodes[tr_i]
+        span = _own_line(src, tr.start, tr.end) or (tr.start, tr.end)  # type: ignore[arg-type]
+        edits.append((span[0], span[1], ""))  # type: ignore[arg-type]
+        keep = table.start if table is not None else tr.start
+    else:
+        if op == "col_del" and len(cells[tr_i]) == 1:
+            raise DocError("표의 마지막 열은 지울 수 없습니다 — 표를 지우려면 표를 골라 삭제하세요.")
+        for r in rows:
+            c = cells[r][col]
+            n = nodes[c]
+            own = _own_line(src, n.start, n.end)  # type: ignore[arg-type]
+            if op == "col_del":
+                span = own or (n.start, n.end)
+                edits.append((span[0], span[1], ""))  # type: ignore[arg-type]
+                continue
+            new = empty_cell(c)
+            sep = (nl + src[own[0] : n.start]) if own else ""
+            if op == "col_left":
+                edits.append((n.start, n.start, new + sep))
+            else:
+                edits.append((n.end, n.end, sep + new))  # type: ignore[arg-type]
+        if op == "col_del":
+            keep = table.start if table is not None else cell.start
+    out, where = _edit_all(src, edits)
+    did = f"<table> {TABLE_OPS[op]}"
+    return out, did, _index_at(out, where(keep))
 
 
 # ── the HTML tab: the source as text, and writing back only what changed ──

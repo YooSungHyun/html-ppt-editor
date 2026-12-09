@@ -1313,6 +1313,53 @@ def main() -> int:
                 repr(got[got.find("<p>둘째") : got.find("</ol>")]),
             )
 
+            # ── R: table rows and columns — typed in a cell, then (unsaved) a row; a column in and out ──
+            tbl_src = (
+                '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>표</title></head><body>\n<table border="1">\n'
+                "  <thead>\n    <tr><th>분기</th><th>매출</th></tr>\n  </thead>\n  <tbody>\n    <tr><td>1분기</td><td>120</td></tr>\n"
+                "  </tbody>\n</table>\n</body></html>\n"
+            )
+            tbl_file = Path(data) / "rows.html"
+            tbl_file.write_text(tbl_src, encoding="utf-8")
+            doc_r, frame = upload(tbl_file)
+            frame.locator("td", has_text="1분기").click()
+            page.keyboard.press("End")
+            page.keyboard.type(" (잠정)")
+            expect(page.locator("[data-table-ops]")).to_be_visible()
+            page.click('[data-tbl="row_below"]')
+            want = tbl_src.replace(
+                "    <tr><td>1분기</td><td>120</td></tr>\n",
+                "    <tr><td>1분기 (잠정)</td><td>120</td></tr>\n    <tr><td></td><td></td></tr>\n",
+            )
+            got = wait_source(doc_r, lambda t: t.count("<tr>") == 3, "row")
+            check(
+                "S19: typed in a cell, then (unsaved) 행 아래에: the typing is kept and a row is added",
+                got == want,
+            )
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(1500)
+            frame.locator("td", has_text="120").click()
+            page.click('[data-tbl="col_right"]')
+            got = wait_source(doc_r, lambda t: "<th>매출</th><th></th>" in t, "col")
+            with_col = (
+                want.replace("<th>매출</th>", "<th>매출</th><th></th>")
+                .replace("<td>120</td>", "<td>120</td><td></td>")
+                .replace("<tr><td></td><td></td></tr>", "<tr><td></td><td></td><td></td></tr>")
+            )
+            check("S19: a column to the right: <th> in the head, <td> in the body", got == with_col)
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(1500)
+            frame.locator("th", has_text="매출").click()
+            page.click('[data-tbl="col_del"]')
+            got = wait_source(doc_r, lambda t: "매출" not in t, "col_del")
+            check(
+                "S19: and a column deleted",
+                got
+                == with_col.replace("<th>매출</th>", "")
+                .replace("<td>120</td>", "")
+                .replace("<tr><td></td><td></td><td></td></tr>", "<tr><td></td><td></td></tr>"),
+            )
+
             # ── G (only with --real-deck) ─────────────────────────────
             if args.real_deck:
                 page.goto(base + "/")

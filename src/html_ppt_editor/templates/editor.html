@@ -101,6 +101,15 @@
         <button class="small" data-op="props" title="정렬·색·여백, 그림 크기·대체 글·링크 … (오른쪽 클릭, 그림 더블클릭으로도 엽니다)">속성</button>
         <button class="small quiet" data-op="clear" title="고르지 않은 상태로">고르기 취소</button>
       </div>
+      <div class="table-ops" data-table-ops hidden>
+        <span class="picked-label">표</span>
+        <button class="small" data-tbl="row_above" title="이 칸의 행 위에 빈 행">행 위에</button>
+        <button class="small" data-tbl="row_below" title="이 칸의 행 아래에 빈 행">행 아래에</button>
+        <button class="small" data-tbl="row_del" title="이 칸의 행을 지움">행 지우기</button>
+        <button class="small" data-tbl="col_left" title="이 칸의 열 왼쪽에 빈 열">열 왼쪽에</button>
+        <button class="small" data-tbl="col_right" title="이 칸의 열 오른쪽에 빈 열">열 오른쪽에</button>
+        <button class="small" data-tbl="col_del" title="이 칸의 열을 지움">열 지우기</button>
+      </div>
       <form class="props" data-props hidden>
         <div class="prop" data-for="any"><label for="p-align">정렬</label>
           <select id="p-align" data-p="text-align"><option value="">기본</option><option value="left">왼쪽</option><option value="center">가운데</option><option value="right">오른쪽</option><option value="justify">양쪽</option></select></div>

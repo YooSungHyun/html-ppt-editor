@@ -411,6 +411,25 @@ def create_app(
         meta, _ = done
         return {"v": store.version(meta), "select": got.get("select")}
 
+    @app.post("/docs/{doc_id}/table")
+    async def table(doc_id: str, request: Request):
+        body = await request.json()
+        k, key, op = body.get("k"), body.get("key"), body.get("op")
+        if not isinstance(k, int) or not isinstance(key, str) or op not in htmldoc.TABLE_OPS:
+            return fail("표 연산이 올바르지 않습니다.")
+        got: dict = {}
+
+        def change(text: str):
+            out, did, select = htmldoc.table_op(text, k, key, op)
+            got["select"] = select
+            return out, [did]
+
+        done, error = human_change(doc_id, change)
+        if error:
+            return error
+        meta, _ = done
+        return {"v": store.version(meta), "select": got.get("select")}
+
     @app.post("/docs/{doc_id}/element")
     async def element_op(doc_id: str, request: Request):
         body = await request.json()
