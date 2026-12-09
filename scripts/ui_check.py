@@ -479,6 +479,14 @@ def main() -> int:
                 "S15: switching tabs keeps the card being viewed",
                 f.evaluate("() => document.getElementById('pos').textContent") == "5 / 6",
             )
+            page.click('[data-width="768"]')
+            page.wait_for_timeout(800)
+            page.click('[data-width="0"]')
+            page.wait_for_timeout(800)
+            check(
+                "S15b: switching widths keeps the card being viewed",
+                f.evaluate("() => document.getElementById('pos').textContent") == "5 / 6",
+            )
             page.screenshot(path=str(out / "E1-swipe-restored.png"))
 
             # ── F ─────────────────────────────────────────────────────
@@ -746,6 +754,38 @@ def main() -> int:
             check("S15b: editing still works at phone width", True)
             page.click('[data-width="0"]')
             page.click('[data-tab="edit"]')
+            # leaving the editor with unsaved typing: 목록 saves first; a reload asks first
+            frame = page.locator("iframe[data-frame]").content_frame
+            frame.locator("#s5 li").first.dblclick()
+            expect(frame.locator(".hpe-editing")).to_be_visible()
+            page.keyboard.press("End")
+            page.keyboard.type(" (목록 전에 씀)")
+            page.click(".home-link")
+            page.wait_for_url(base + "/")
+            got = page.evaluate("async (doc) => (await fetch(`/docs/${doc}/download`)).text()", doc_t)
+            check(
+                "S15: 목록 saves unsaved typing before leaving", "추천 기능 정식 출시 (목록 전에 씀)" in got
+            )
+            page.goto(base + f"/docs/{doc_t}")
+            frame = page.locator("iframe[data-frame]").content_frame
+            expect(frame.locator("#s6 p")).to_be_visible()
+            frame.locator("#s6 p").dblclick()
+            expect(frame.locator(".hpe-editing")).to_be_visible()
+            page.keyboard.type("x")
+            dialogs = []
+
+            def on_dialog(d):
+                dialogs.append(d.type)
+                d.dismiss()
+
+            page.on("dialog", on_dialog)
+            try:
+                page.reload(timeout=3000)  # with unsaved typing the browser asks first (dismissed here: stay)
+            except Exception:  # noqa: BLE001 - the dismissed dialog keeps the page, so the reload never completes
+                pass
+            check("S15: a reload with unsaved typing asks first", "beforeunload" in dialogs, str(dialogs))
+            page.remove_listener("dialog", on_dialog)
+            page.keyboard.press("Escape")
             # 미리보기: the page's own click works (in 편집 a click only picks)
             page.click('[data-tab="view"]')
             frame = page.locator("iframe[data-frame]").content_frame

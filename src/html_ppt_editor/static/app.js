@@ -518,6 +518,19 @@
   // ── buttons and the request box ───────────────────────────────────
   $("[data-undo]").addEventListener("click", function () { flush().then(function () { return post("/undo"); }).catch(function (e) { flash(e.message); }); });
   $("[data-redo]").addEventListener("click", function () { flush().then(function () { return post("/redo"); }).catch(function (e) { flash(e.message); }); });
+  // leaving the editor: 목록 saves first; a reload or closing the tab asks the browser to warn while something is unsaved
+  $(".home-link").addEventListener("click", function (ev) {
+    if (!typing && !saving && !sourceDirty) return;
+    ev.preventDefault();
+    var href = this.href;
+    flush().then(function () { location.href = href; }).catch(function (err) { flash(err.message); });
+  });
+  window.addEventListener("beforeunload", function (ev) {
+    if (!typing && !saving && !sourceDirty) return;
+    toFrame({ kind: "flush" }); // try anyway: the save may still reach the server before the page goes
+    ev.preventDefault();
+    ev.returnValue = "";
+  });
   $("[data-download]").addEventListener("click", function (ev) {
     if (!typing && !saving && !sourceDirty) return; // nothing pending: the link downloads as it is
     ev.preventDefault();
