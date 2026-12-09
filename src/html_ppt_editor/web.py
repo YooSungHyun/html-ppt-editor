@@ -205,7 +205,10 @@ def create_app(
         except OSError:
             return {"found": False}
         now = store.current(doc_id, meta)
-        got = htmldoc.map_element(old, now, k, key)
+        try:
+            got = htmldoc.map_element(old, now, k, key)
+        except RecursionError:  # (a guard: never an error page for a click)
+            got = None
         if got is None:
             return {"found": False, "v": store.version(meta)}
         return {"found": True, "k": got[0], "key": got[1], "v": store.version(meta)}

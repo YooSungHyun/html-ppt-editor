@@ -1572,31 +1572,35 @@ def main() -> int:
                 [doc_r2, ka, ea.key],
             )
             page.wait_for_timeout(600)
-            frame.locator("#b p.foot").click()  # a footer repeated on every slide
-            # the page takes the keys from a few ms after the click (one local message; the server lookup and the redraw
-            # come after, slowed here to 0.4 s) — typing starts after a hand's pause, not in the same instant
+            frame.locator("#b p.foot").click()  # a footer repeated on every slide: which one is not guessed
             page.wait_for_timeout(100)
             page.keyboard.type(" 둘")
             page.keyboard.insert_text(" 셋")
+            expect(page.locator("[data-toolbar-note]")).to_contain_text("다시 누르세요", timeout=10000)
             frame = page.locator("iframe[data-frame]").content_frame
-            expect(frame.locator("#b p.foot.hpe-editing")).to_be_visible(timeout=10000)
+            expect(frame.locator("hr")).to_be_visible(timeout=10000)  # the waiting version is drawn
+            page.wait_for_timeout(400)
+            frame.locator("#b p.foot").click()  # clicked again in the new version: the kept keys go in here
+            page.wait_for_timeout(300)
+            page.keyboard.type(" 넷")
             page.wait_for_timeout(300)
             page.click('[data-cmd="save"]')
-            got = wait_source(doc_r2, lambda t: "같은 꼬리말 둘 셋" in t, "V2h-1")
+            got = wait_source(doc_r2, lambda t: "같은 꼬리말 둘 셋 넷" in t, "V2h-1")
             want = (
                 rep_src.replace("<p>첫 본문</p>", "<p>첫 본문 하나</p>")
                 .replace("<h2>첫 장</h2>", "<h2>첫 장</h2><hr>")
                 .replace(
                     '<p>둘째 본문</p><p class="foot">같은 꼬리말</p>',
-                    '<p>둘째 본문</p><p class="foot">같은 꼬리말 둘 셋</p>',
+                    '<p>둘째 본문</p><p class="foot">같은 꼬리말 둘 셋 넷</p>',
                 )
             )
             check(
-                "V2h: a repeated footer clicked while a version waits (numbers shifted) is the one that opens, with the keys typed at once",
+                "V2j: a repeated footer clicked while a version waits is not guessed; the keys typed go into the footer clicked again",
                 got == want,
                 got[got.find("<section") :][:400],
             )
-            # a text the waiting version removed: nothing else opens, the person is told, and what they typed is shown
+            # a text the waiting version removed: nothing else opens, the person is told, and what they typed goes into
+            # the next text they open
             frame = page.locator("iframe[data-frame]").content_frame
             page.wait_for_timeout(1200)
             frame.locator("#b h2").click()
@@ -1615,17 +1619,24 @@ def main() -> int:
             page.wait_for_timeout(600)
             frame.locator("#c p", has_text="지울 문단").click()
             page.wait_for_timeout(100)
-            page.keyboard.type(" 넷")
-            expect(page.locator(".ev.error", has_text="찾지 못했습니다")).to_be_visible(timeout=10000)
-            page.wait_for_timeout(800)
-            got = source(doc_r2)
+            page.keyboard.type(" 다섯")
+            expect(page.locator("[data-toolbar-note]")).to_contain_text("찾지 못했습니다", timeout=10000)
+            frame = page.locator("iframe[data-frame]").content_frame
+            expect(frame.locator("#c p", has_text="지울 문단")).to_have_count(0, timeout=10000)
+            mid = source(doc_r2)
+            page.wait_for_timeout(500)
+            frame.locator("#c h2").click()
+            page.keyboard.press("End")
+            page.wait_for_timeout(300)
+            page.click('[data-cmd="save"]')
+            got = wait_source(doc_r2, lambda t: "다섯" in t, "V2h-2")
             check(
-                "V2h: a text the waiting version removed opens nothing else; the person is told, with what they typed",
-                "넷" not in got
+                "V2h/V2j: a text the waiting version removed opens nothing; the person is told, and the keys go into the text opened next",
+                "다섯" not in mid
                 and "지울 문단" not in got
                 and "<h2>둘째 장!</h2>" in got
-                and "넷" in page.locator(".ev.error").last.inner_text(),
-                page.locator(".ev.error").last.inner_text()[:200],
+                and "<h2>셋째 장 다섯</h2>" in got,
+                got[got.find('id="c"') :][:120],
             )
             page.unroute("**/locate*", slow)
             # Ctrl+Z inside a text right after Enter, while a version waits: the version is shown, not undone unseen
@@ -1671,13 +1682,22 @@ def main() -> int:
             )
             page.wait_for_timeout(600)
 
-            def slower(route):
-                time.sleep(0.3)
-                route.continue_()
-
-            page.route("**/locate*", slower)
+            # (network latency set in the browser: a route handler that sleeps would hold the check itself up)
+            cdp = page.context.new_cdp_session(page)
+            cdp.send("Network.enable")
+            cdp.send(
+                "Network.emulateNetworkConditions",
+                {
+                    "offline": False,
+                    "latency": 100,
+                    "downloadThroughput": -1,
+                    "uploadThroughput": -1,
+                },  # (where the old code lost the words)
+            )
             frame.locator("#a p", has_text="첫 본문").click()  # the wrong one…
-            page.wait_for_timeout(150)
+            page.wait_for_timeout(
+                150
+            )  # (a correction while the first click's save and lookup are on their way)
             frame.locator("#b p", has_text="둘째 본문").click()  # …corrected
             page.wait_for_timeout(100)
             page.keyboard.type(" 정정")
@@ -1685,8 +1705,11 @@ def main() -> int:
             expect(frame.locator("#b p.hpe-editing", has_text="둘째 본문")).to_be_visible(timeout=10000)
             page.wait_for_timeout(300)
             page.click('[data-cmd="save"]')
+            cdp.send(
+                "Network.emulateNetworkConditions",
+                {"offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1},
+            )
             got = wait_source(doc_r2, lambda t: "정정" in t, "V2i")
-            page.unroute("**/locate*", slower)
             check(
                 "V2i: a correction click while the first lookup is on its way: the words go to the text clicked last",
                 "<p>둘째 본문 정정</p>" in got and "<p>첫 본문 하나</p>" in got and got.count("정정") == 1,

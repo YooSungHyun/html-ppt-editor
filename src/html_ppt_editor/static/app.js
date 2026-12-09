@@ -23,7 +23,6 @@
   var reopening = false; // the preview asked to draw the waiting version and open a text in it: the page finds it first
   var reopenSeq = 0; // the last text the person clicked wins over an earlier one still being looked for
   var redrawing = false; // a newer version is being drawn in the preview's place
-  var lostAhead = false; // a clicked text was not found: what is typed until the new version is drawn is shown
   var aheadSent = null; // what the box held when the preview was asked to take the focus
   var waitingSent = false; // the preview has been told a version from elsewhere is waiting
   var lastN = 0;
@@ -248,6 +247,7 @@
       else sourceNote.textContent = "그 사이 문서가 바뀌었습니다(판 " + v + ") — 지금 적용하면 거절됩니다. 고친 것을 복사해 두고 다시 불러오세요.";
     }
     if (!mine[v]) foreign = true;
+    if (sourceDoneV != null && v !== sourceDoneV) sourceDone = sourceDoneV = null;
     if (v !== frameV && !hold && !reopening) redraw(false); // while the person is typing, it is drawn when the text closes
     showWaiting();
   }
@@ -288,12 +288,7 @@
     if (m.kind === "ready") {
       frameDrawnV = m.v;
       redrawing = false;
-      if (lostAhead) {
-        lostAhead = false;
-        var late = takeTypeAhead();
-        stopTypeAhead();
-        if (late.trim()) flash("새 판을 그리는 동안 친 글(넣을 곳이 없어 넣지 않았습니다): «" + late.trim() + "»");
-      }
+      if (heldUntil > Date.now()) aheadBox.focus({ preventScroll: true }); // (still holding: keys stay in the box)
       frame.setAttribute("data-ready", String(m.v)); // (the preview's bridge is listening: for the browser checks)
       if (typeof m.v === "number" && m.v !== frameV) {
         frameV = m.v; // what is really on screen
@@ -322,12 +317,20 @@
       } else drawn();
       foreign = false;
     } else if (m.kind === "select") {
+      if (!m.byPage) pickSeq++; // the person picked something (not the page picking it again after a redraw)
       setPicked(m.el && m.el.k != null ? m.el : null);
       setOpsBusy(false);
       drawn();
     } else if (m.kind === "editing") {
       frameOpen = !!m.on;
       showToolbar();
+      if (m.on && heldUntil > Date.now() && typeAhead) {
+        // the person opened a text after one was not found: what they typed meanwhile goes in here
+        var held = aheadBox.value;
+        heldUntil = 0;
+        stopTypeAhead();
+        if (held) toFrame({ kind: "type", text: held });
+      }
     } else if (m.kind === "dirty") {
       dirty = !!m.on;
       hold = !!m.hold || dirty;
@@ -344,8 +347,8 @@
       // after this is sent once the preview says it has the focus
       var at = document.activeElement;
       if (!at || at === document.body || at === frame || at === aheadBox) {
-        aheadSent = typeAhead && Date.now() <= typeAhead.until ? aheadBox.value : "";
-        toFrame({ kind: "focus", text: aheadSent });
+        if (aheadComposing) handOverLater = true; // a Hangul syllable is being made: hand over when it is done
+        else handOver();
       } else stopTypeAhead();
     } else if (m.kind === "focused") {
       var rest = aheadSent != null ? aheadBox.value.slice(aheadSent.length) : "";
@@ -454,6 +457,13 @@
         });
       });
   }
+  // an action on the picked element (위로, 속성, 삽입, 표…) stops if the person picks something else before it goes out
+  var pickSeq = 0;
+  function flushFor(seq) {
+    return flush(true).then(function () {
+      if (pickSeq !== seq) throw new Error("누르는 사이 다른 요소를 골라 멈췄습니다 — 다시 눌러 주세요.");
+    });
+  }
   // the preview's saves, sent one at a time (the preview waits for each answer before the next)
   function relay(m) {
     var path = { block: "/block", split: "/split", join: "/join" }[m.op];
@@ -490,12 +500,12 @@
         if (my !== reopenSeq) return;
         reopening = false;
         if (!d.found) {
-          var typed = takeTypeAhead();
-          flash("누른 글은 그 사이 다른 곳(Claude·다른 탭)에서 지워졌거나 바뀌어 새 판에서 찾지 못했습니다 — 새 판에서 다시 눌러 주세요." + (typed.trim() ? " 그동안 친 글: «" + typed.trim() + "»" : ""));
-          lostAhead = true; // what is typed until the new version is drawn is shown then
-          aheadBox.focus({ preventScroll: true });
+          // gone, or not sure (an identical twin, or changed beyond recognition): nothing is opened for it. What the
+          // person types is kept and goes into the next text they open in the new version.
+          toolbarNote("누른 글을 새 판에서 확실히 찾지 못했습니다(지워졌거나, 똑같은 글이 여럿) — 새 판에서 쓸 곳을 다시 누르세요. 그동안 친 글은 거기에 넣습니다.");
+          holdAhead();
           if (frameDrawnV !== latestV && !redrawing) redraw(false);
-          else if (!redrawing) { lostAhead = false; stopTypeAhead(); }
+          else if (!redrawing) toFrame({ kind: "closing", on: false });
           return;
         }
         if (frameDrawnV !== latestV || redrawing) {
@@ -507,12 +517,20 @@
           if (!redrawing) redraw(false);
           return;
         }
+        toFrame({ kind: "closing", on: false });
         toFrame({ kind: "select", k: d.k, key: d.key, reveal: true, type: true, at: m.at && typeof m.at === "object" ? m.at : null });
       });
   }
+  var heldUntil = 0; // the box keeps what is typed until the person opens a text (after a text was not found)
+  function holdAhead() {
+    if (!typeAhead) startTypeAhead();
+    typeAhead.until = Date.now() + 60000;
+    heldUntil = typeAhead.until;
+    aheadBox.focus({ preventScroll: true });
+  }
   // a version made elsewhere waits while the person types: say so above the preview
   function showWaiting() {
-    var waiting = hold && latestV !== frameV;
+    var waiting = (hold || reopening) && latestV !== frameV;
     if (waiting) tbNote.textContent = "새 판(판 " + latestV + ")이 와 있습니다 — 저장을 누르거나 다른 곳(다른 글도)을 누르면 보입니다.";
     else if (/^새 판/.test(tbNote.textContent)) tbNote.textContent = frameOpen ? "" : tbNoteText;
     if (waiting !== waitingSent) {
@@ -535,6 +553,18 @@
     aheadBox.value = "";
     if (document.activeElement === aheadBox) aheadBox.blur();
   }
+  var aheadComposing = false;
+  var handOverLater = false;
+  function handOver() {
+    handOverLater = false;
+    aheadSent = typeAhead && Date.now() <= typeAhead.until ? aheadBox.value : "";
+    toFrame({ kind: "focus", text: aheadSent });
+  }
+  aheadBox.addEventListener("compositionstart", function () { aheadComposing = true; });
+  aheadBox.addEventListener("compositionend", function () {
+    aheadComposing = false;
+    if (handOverLater) setTimeout(handOver, 0); // (after the browser has put the finished syllable in)
+  });
   function takeTypeAhead() {
     if (!typeAhead || Date.now() > typeAhead.until) return "";
     var t = aheadBox.value;
@@ -636,6 +666,7 @@
   var sourceDirty = false;
   var NOTE = sourceNote.textContent;
   var sourceDone = null; // "적용했습니다 — 판 N": kept over the reloads that follow, until the person edits again
+  var sourceDoneV = null; // ... or a later version arrives
   function showTab(name) {
     if (name === tab) return;
     flush().then(function () {
@@ -732,6 +763,7 @@
         if (typeof d.v === "number") mine[d.v] = true;
         var done = d.changed ? "적용했습니다 — 판 " + d.v + "." : "바뀐 곳이 없습니다.";
         sourceDone = done;
+        sourceDoneV = d.v;
         sourceNote.textContent = done;
         if (d.changed && tab === "html") return loadSource().then(function () { sourceNote.textContent = done; return true; });
         return true;
@@ -805,7 +837,7 @@
       }
       var target = picked;
       setOpsBusy(true); // until the next version is drawn and tells which element is picked there
-      flush(true)
+      flushFor(pickSeq)
         .then(function () { return post("/element", { k: picked.k, key: picked.key, op: op }); })
         .then(function (d) {
           if (typeof d.v === "number") mine[d.v] = true;
@@ -826,7 +858,7 @@
       data.append("key", target.key);
       data.append("file", blob, file.name);
       setOpsBusy(true);
-      flush(true)
+      flushFor(pickSeq)
         .then(function () { data.set("k", picked ? picked.k : target.k); data.set("key", picked ? picked.key : target.key); })
         .then(function () { return post(imageMode === "insert" ? "/insert-image" : "/image", data, true); })
         .then(function (d) {
@@ -849,7 +881,7 @@
       $("[data-insert]").open = false;
       if (what !== "hr") startTypeAhead();
       setOpsBusy(true);
-      flush(true)
+      flushFor(pickSeq)
         .then(function () { return post("/insert", Object.assign({ k: picked.k, key: picked.key }, body)); })
         .then(function (d) {
           if (typeof d.v === "number") mine[d.v] = true;
@@ -873,7 +905,7 @@
       if (!picked) return;
       var op = b.getAttribute("data-tbl");
       setOpsBusy(true);
-      flush(true)
+      flushFor(pickSeq)
         .then(function () { return post("/table", { k: picked.k, key: picked.key, op: op }); })
         .then(function (d) {
           if (typeof d.v === "number") mine[d.v] = true;
@@ -966,7 +998,7 @@
       return;
     }
     setOpsBusy(true);
-    flush(true)
+    flushFor(pickSeq)
       .then(function () { return post("/props", Object.assign({ k: picked.k, key: picked.key }, body)); })
       .then(function (d) {
         if (typeof d.v === "number") mine[d.v] = true;

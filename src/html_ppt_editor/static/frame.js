@@ -120,13 +120,13 @@
     return { k: id.k, key: id.key, tag: el.tagName.toLowerCase(), text: text.slice(0, 80), img: el.tagName === "IMG", path: path.slice(-8), props: props, cell: !!cell };
   }
 
-  function select(el, quiet) {
+  function select(el, quiet, byPage) {
     if (selected) selected.classList.remove("hpe-sel");
     selected = el;
     if (el) el.classList.add("hpe-sel");
     if (quiet) return;
-    // told once the saves before it are answered, so its number is the server's
-    whenIdle(function () { if (selected === el) say("select", { el: el ? describe(el) : null }); });
+    // told once the saves before it are answered, so its number is the server's (byPage: the page asked for it)
+    whenIdle(function () { if (selected === el) say("select", { el: el ? describe(el) : null, byPage: !!byPage }); });
   }
 
   // ── saving: one at a time, in order; the page sends each to the server and gives the answer back ──
@@ -142,8 +142,10 @@
   var session = false;
   var waiting = false; // the page has a version made elsewhere that is not drawn yet (it says so)
   var pendingReopen = null; // a text to open in that version once it is drawn (the person moved to it)
+  // a newer version is being drawn in this one's place, or a text is being looked for in it: a text clicked now opens
+  // there (a click here asks for it again — the last click wins)
   var closing = false;
-  var aheadMark = null; // where the text handed over by the page ended: keys that reached its box late go there // the page is drawing a newer version in this one's place: a text clicked now opens in that one
+  var aheadMark = null; // where text handed over by the page goes (letters from the start of the open text)
   function busy() {
     return !!(inflight || queue.length);
   }
@@ -258,6 +260,14 @@
     // a text piece of this version shows what scripts made of it: put the source as written in its place
     if (!known.has(el) && !el.hasAttribute("data-hpe-y")) el.innerHTML = FR[+el.getAttribute("data-hpe-t")];
   }
+  function typeIn(text) {
+    // what was typed on the page's box, typed here: a new line is Enter (a new paragraph, or a line break in a cell)
+    var parts = text.slice(0, 2000).split("\n");
+    parts.forEach(function (part, i) {
+      if (part) document.execCommand("insertText", false, part);
+      if (i < parts.length - 1 && editing) splitText();
+    });
+  }
   function caretChars(el) {
     // the caret as a count of letters from the start of el (null when the caret is not in el)
     var sel = getSelection();
@@ -297,6 +307,7 @@
     el.contentEditable = "true";
     if (!noFocus) el.focus({ preventScroll: true });
     caretAt(x, y, where);
+    aheadMark = caretChars(el); // (text the page still holds for the person goes here, in front of what is typed next)
     say("editing", { on: true, fonts: S.fonts || [] });
     tellState();
     return true;
@@ -464,6 +475,7 @@
     // a version the server has (the one this preview was drawn from, or the one this page's save of it made): the
     // server finds where it went in the newest version, or says it is gone. Keys typed meanwhile are caught by the page.
     pendingReopen = el;
+    closing = true; // until this preview is replaced (or the page says no new version is coming)
     if (editing) closeText(true, true);
     session = false;
     say("reopen-start", {});
@@ -1014,11 +1026,11 @@
           sl.addRange(keep);
         }
         if (typeof m.text === "string" && m.text) {
-          document.execCommand("insertText", false, m.text.slice(0, 2000));
+          typeIn(m.text);
           session = true;
           tellDirty();
         }
-        aheadMark = caretChars(editing.el); // (a count of letters: keys typed after it only add letters behind it)
+        if (editing) aheadMark = caretChars(editing.el); // (a count of letters: keys typed after it only add letters behind it)
       }
       say("focused", {});
     } else if (m.kind === "type") {
@@ -1027,15 +1039,18 @@
       if (editing && typeof m.text === "string" && m.text) {
         var late = m.text.slice(0, 2000);
         var cur = caretChars(editing.el);
-        if (aheadMark != null && cur != null) caretTo(editing.el, aheadMark);
-        document.execCommand("insertText", false, late);
-        if (aheadMark != null && cur != null) caretTo(editing.el, cur >= aheadMark ? cur + late.length : cur);
+        var at = editing.el;
+        if (aheadMark != null && cur != null) caretTo(at, aheadMark);
+        typeIn(late);
+        if (aheadMark != null && cur != null && late.indexOf("\n") < 0 && editing && editing.el === at) {
+          caretTo(at, cur >= aheadMark ? cur + late.length : cur);
+        }
         session = true;
         tellDirty();
       }
       aheadMark = null;
     } else if (m.kind === "closing") {
-      closing = true;
+      closing = m.on !== false;
     } else if (m.kind === "waiting") {
       waiting = !!m.on;
     } else if (m.kind === "written") {
@@ -1064,7 +1079,7 @@
           say("opened", {});
         }
       }
-      select(el); // tell the page what is picked now (its number and fingerprint in this version)
+      select(el, false, true); // tell the page what is picked now (its number and fingerprint in this version)
       if (el && m.reveal) el.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   });

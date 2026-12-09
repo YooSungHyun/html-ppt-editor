@@ -861,25 +861,48 @@ def test_typing_keeps_the_sources_entity_spelling():
 
 # ── the same element in a later version ──
 def test_an_element_is_found_in_a_later_version_by_where_it_went():
-    old = '<body>\n<section><p>머리</p><p class="foot">끝</p></section>\n<section><p>본문</p><p class="foot">끝</p></section>\n</body>'
+    old = '<body>\n<section><p>머리</p><p class="foot">끝 1</p></section>\n<section><p>본문</p><p class="foot">끝 2</p></section>\n</body>'
     elems = htmldoc.elements(old)
-    second_foot = [k for k, e in enumerate(elems) if e.tag == "p" and 'class="foot"' in old[e.start : e.end]][
-        1
-    ]
-    # a slide added in front, and the first slide's text changed: the second footer (repeated text) is still itself
+    second_foot = next(k for k, e in enumerate(elems) if old[e.start : e.end] == '<p class="foot">끝 2</p>')
+    # a slide added in front, and the first slide's text changed: the second footer is still itself
     new = old.replace("<body>\n", "<body>\n<section><p>새 장</p></section>\n").replace(
         "<p>머리</p>", "<p>머리 (고침)</p>"
     )
     k, key = htmldoc.map_element(old, new, second_foot, elems[second_foot].key)
     ne = htmldoc.elements(new)[k]
-    assert new[ne.start : ne.end] == '<p class="foot">끝</p>' and new.index("본문") < ne.start
+    assert new[ne.start : ne.end] == '<p class="foot">끝 2</p>'
     # an element whose own text changed is still found
     k0 = next(k for k, e in enumerate(elems) if "머리" in old[e.start : e.end] and e.tag == "p")
     k1, _ = htmldoc.map_element(old, new, k0, elems[k0].key)
     assert "머리 (고침)" in new[htmldoc.elements(new)[k1].start : htmldoc.elements(new)[k1].end]
-    # one that was removed is not found (never another one in its place)
-    gone = old.replace('<section><p>본문</p><p class="foot">끝</p></section>\n', "")
-    assert htmldoc.map_element(old, gone, second_foot, elems[second_foot].key) is None
+
+
+def test_an_element_with_an_identical_twin_is_not_guessed():
+    # the same footer on every slide; the first slide's title changed and a slide with the same footer put in after
+    # it: matching could take the new slide's footer for the first one — so twins are never guessed
+    old = (
+        '<body>\n<section><h2>첫 장</h2><p class="foot">같은 꼬리말</p></section>\n'
+        '<section><h2>둘째 장</h2><p class="foot">같은 꼬리말</p></section>\n</body>'
+    )
+    new = old.replace("<h2>첫 장</h2>", "<h2>첫 장 (고침)</h2>").replace(
+        "</section>\n<section><h2>둘째",
+        '</section>\n<section><h2>새 장</h2><p class="foot">같은 꼬리말</p></section>\n<section><h2>둘째',
+        1,
+    )
+    elems = htmldoc.elements(old)
+    for k, e in enumerate(elems):
+        if 'class="foot"' in old[e.start : e.end] and e.tag == "p":
+            assert htmldoc.map_element(old, new, k, e.key) is None
+
+
+def test_a_large_change_with_nothing_in_common_is_not_found_and_does_not_hang():
+    old = "<body><div>" + "<i>a</i>" * 1500 + "</div><p>끝</p></body>"
+    new = "<body><div>" + "<b>z</b>" * 1500 + "</div><p>끝</p></body>"
+    elems = htmldoc.elements(old)
+    k = next(k for k, e in enumerate(elems) if e.tag == "i")
+    assert htmldoc.map_element(old, new, k, elems[k].key) is None
+    kp = next(k for k, e in enumerate(elems) if e.tag == "p")
+    assert htmldoc.map_element(old, new, kp, elems[kp].key) is not None
 
 
 def test_a_removed_element_is_never_taken_for_its_neighbour():
@@ -918,3 +941,15 @@ def test_finding_an_element_in_a_document_written_on_one_line_is_quick():
     k5 = next(k for k, e in enumerate(elems) if old[e.start : e.end] == '<li class="i">항목 5</li>')
     k5b, _ = htmldoc.map_element(old, new, k5, elems[k5].key)
     assert "항목 5 (고침)" in new[htmldoc.elements(new)[k5b].start : htmldoc.elements(new)[k5b].end]
+
+
+def test_a_found_element_that_changed_must_still_read_like_the_one_clicked():
+    old = "<body><ul>\n<li>항목 가나다라</li>\n</ul></body>"
+    new = "<body><ul>\n<li>전혀 다른 내용입니다</li>\n<li>항목 가나다라 (고침)</li>\n</ul></body>"
+    elems = htmldoc.elements(old)
+    k = next(k for k, e in enumerate(elems) if e.tag == "li")
+    found = htmldoc.map_element(old, new, k, elems[k].key)
+    assert (
+        found is None
+        or "가나다라" in new[htmldoc.elements(new)[found[0]].start : htmldoc.elements(new)[found[0]].end]
+    )

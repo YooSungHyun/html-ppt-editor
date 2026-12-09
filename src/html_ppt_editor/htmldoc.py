@@ -1761,6 +1761,8 @@ def _map_run(a: str, b: str, off: int, level: str) -> int | None:
         b_run = b[ub[j1][0] : ub[j2 - 1][0] + len(ub[j2 - 1][1])]
         if level == "tag" and (len(a_run) > MAP_BLOCK_MAX or len(b_run) > MAP_BLOCK_MAX):
             return None
+        if level == "tag" and len(a_run) == len(a) and len(b_run) == len(b):
+            return None  # nothing in common at the tag level either: no finer match to find
         r = _map_run(a_run, b_run, off - ua[i1][0], "tag")
         return None if r is None else ub[j1][0] + r
     return None
@@ -1788,8 +1790,9 @@ def map_position(old: str, new: str, pos: int) -> int | None:
 
 def map_element(old: str, new: str, k: int, key: str) -> tuple[int, str] | None:
     """Element k of the old version (with that fingerprint) → its number and fingerprint in the new version, found by
-    where its start tag went (so a repeated element is not mistaken for another, and an element whose text changed
-    is still found). None when it is no longer there."""
+    where its edges went (an element whose text changed is still found). None when it is no longer there, or when it
+    is not sure: an element with an identical twin in the old version (the same footer on every slide), or a found
+    element that changed and no longer reads like the one clicked — the person then clicks again in the new version."""
     olds = elements(old)
     if 0 <= k < len(olds) and olds[k].key == key:
         e = olds[k]
@@ -1798,6 +1801,8 @@ def map_element(old: str, new: str, k: int, key: str) -> tuple[int, str] | None:
         if len(same) != 1:
             return None
         e = same[0]
+    if sum(1 for x in olds if x.key == e.key) > 1:
+        return None
     # both of its edges must survive, and the element found must run between them: a removed paragraph whose "<p" lines
     # up with the next paragraph's tag is not taken for it
     start, last = map_position(old, new, e.start), map_position(old, new, e.end - 1)
@@ -1805,7 +1810,16 @@ def map_element(old: str, new: str, k: int, key: str) -> tuple[int, str] | None:
         return None
     for i, f in enumerate(elements(new)):
         if f.start == start:
-            return (i, f.key) if f.tag == e.tag and f.end == last + 1 else None
+            if f.tag != e.tag or f.end != last + 1:
+                return None
+            if f.key != e.key:  # it changed meanwhile: it must still read like the element clicked
+                import difflib
+
+                was, now = plain(old[e.start : e.end], 400), plain(new[f.start : f.end], 400)
+                kept = sum(b.size for b in difflib.SequenceMatcher(None, was, now).get_matching_blocks())
+                if was and now and kept < 0.6 * min(len(was), len(now)):
+                    return None
+            return i, f.key
     return None
 
 
