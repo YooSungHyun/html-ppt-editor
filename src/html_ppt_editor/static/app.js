@@ -16,7 +16,8 @@
   var text = form.querySelector("textarea");
   var modelBox = $("[data-model]");
   var picked = null; // {k, key, tag, text, img}
-  var reselect = null; // the element to pick again once the next version is drawn
+  var reselect = null; // the element to pick again once the next version is drawn (its number there)
+  var reselectKey = null; // ... and its fingerprint, when a version from elsewhere may have moved the numbers
   var lastN = 0;
   var live = null; // Claude's reply as it arrives
   var working = null;
@@ -25,7 +26,11 @@
   var latestV = S.v; // the version the server has now, as last heard from it
   var view = null;
   var viewTimer = null;
-  var typing = false; // a piece of text is open for typing in the preview: a redraw waits
+  var frameDrawnV = S.v; // the version the preview was drawn from: its element numbers are that version's
+  var dirty = false; // typed in the preview and not saved yet, or a save on its way: a redraw waits
+  var frameOpen = false; // a text is open in the preview (the toolbar works on it)
+  var mine = {}; // versions made from this page (typing, operations, the HTML tab)
+  var foreign = false; // a version made elsewhere (Claude, undo, another tab) arrived since the element was picked
 
   // ── talking to the server ─────────────────────────────────────────
   function post(path, body, isForm) {
@@ -198,7 +203,8 @@
       if (!sourceDirty) loadSource();
       else sourceNote.textContent = "그 사이 문서가 바뀌었습니다(판 " + v + ") — 지금 적용하면 거절됩니다. 고친 것을 복사해 두고 다시 불러오세요.";
     }
-    if (v !== frameV && !typing) redraw(false); // while typing, it is drawn when the typing ends
+    if (!mine[v]) foreign = true;
+    if (v !== frameV && !dirty) redraw(false); // while something typed is unsaved, it is drawn when that is saved
   }
   function setLabel(v, bump) {
     var label = $("[data-ver]");
@@ -233,38 +239,55 @@
     var m = ev.data;
     if (!m || m.hpe !== 1) return;
     if (m.kind === "ready") {
+      frameDrawnV = m.v;
       if (typeof m.v === "number" && m.v !== frameV) {
         frameV = m.v; // what is really on screen
         setLabel(m.v, false);
       }
+      fillFonts(Array.isArray(m.fonts) ? m.fonts : []);
+      frameOpen = !!m.open;
+      dirty = !!m.dirty;
+      showToolbar();
       toFrame({ kind: "mode", on: tab === "edit" });
       if (reselect != null) {
-        toFrame({ kind: "select", k: reselect, reveal: true });
+        toFrame({ kind: "select", k: reselect, key: reselectKey, reveal: true });
         reselect = null;
-      } else if (picked && m.v === picked.v) toFrame({ kind: "select", k: picked.k });
-      else if (picked) setPicked(null); // a new version: the old pick may point elsewhere now
+        reselectKey = null;
+      } else if (picked && picked.k != null) {
+        // the same element in the new version: by its number when only this page changed the document, else by its fingerprint
+        toFrame({ kind: "select", k: picked.k, key: foreign ? picked.key : null });
+      } else drawn();
+      foreign = false;
     } else if (m.kind === "select") {
-      setPicked(m.el ? Object.assign({ v: m.v }, m.el) : null);
+      setPicked(m.el && m.el.k != null ? m.el : null);
       setOpsBusy(false);
+      drawn();
     } else if (m.kind === "editing") {
-      typing = !!m.on;
-      if (!typing) {
-        flushed();
-        if (latestV !== frameV) redraw(false);
-      }
+      frameOpen = !!m.on;
+      showToolbar();
+    } else if (m.kind === "dirty") {
+      dirty = !!m.on;
+      if (!dirty && latestV !== frameV) redraw(false);
     } else if (m.kind === "flushed") {
-      if (!saving) flushed();
-    } else if (m.kind === "patch") {
-      typing = false; // the saved text makes a newer version, which is drawn when it comes
-      if (typeof m.n !== "number" || typeof m.old !== "string" || typeof m.new !== "string") return;
-      saving = post("/patch", { n: m.n, old: m.old, new: m.new, k: picked ? picked.k : null })
-        .then(function (d) {
-          if (picked && d.picked_key) Object.assign(picked, { key: d.picked_key, v: d.v }); // typed in: same element, new fingerprint
-          if (picked) reselect = picked.k;
-          if (!d.changed) redraw(true);
-        })
-        .catch(function (err) { flash(err.message); redraw(true); })
-        .finally(function () { saving = null; flushed(); });
+      flushed();
+    } else if (m.kind === "write") {
+      relay(m);
+    } else if (m.kind === "broken") {
+      flash(String(m.error || "저장하지 못했습니다."));
+      dirty = false;
+      frameOpen = false;
+      showToolbar();
+      flushed();
+      redraw(true);
+    } else if (m.kind === "redraw") {
+      if (!dirty) redraw(true);
+    } else if (m.kind === "caret") {
+      showCaret(m);
+    } else if (m.kind === "hint") {
+      toolbarNote(String(m.text || ""));
+    } else if (m.kind === "key") {
+      if (m.name === "undo") $("[data-undo]").click();
+      else if (m.name === "redo") $("[data-redo]").click();
     } else if (m.kind === "report") {
       var over = Array.isArray(m.overflow) ? m.overflow.slice(0, 60) : [];
       showOverflow(over);
@@ -279,7 +302,6 @@
   // ── saving what is being typed before anything else ──────────────
   // The preview keeps a text open while the person uses the toolbar or the chat; before the page does anything
   // with the document (download, send, tabs, undo, an operation) it asks the preview to save and waits for it.
-  var saving = null;
   var waiters = [];
   function flushed() {
     var w = waiters;
@@ -287,24 +309,158 @@
     w.forEach(function (fn) { fn(); });
   }
   function flushTyping() {
-    if (!typing && !saving) return Promise.resolve();
+    if (!dirty && !frameOpen) return Promise.resolve();
     return new Promise(function (resolve) {
       waiters.push(resolve);
-      if (typing) toFrame({ kind: "flush" });
-      setTimeout(flushed, 4000); // never hang the page on a preview that does not answer
+      toFrame({ kind: "flush" });
+      setTimeout(flushed, 15000); // never hang the page on a preview that does not answer
     });
   }
-  function flush() {
+  // An action on an element names it by its number and fingerprint in the version the preview was drawn from. If
+  // the server has a newer version (typing saved since, Claude), the preview is drawn again first and the element the
+  // person picked last is picked there; the action then uses its number in that version.
+  var drawWaiters = [];
+  function drawn() {
+    var w = drawWaiters;
+    drawWaiters = [];
+    w.forEach(function (fn) { fn(); });
+  }
+  function ensureDrawn() {
+    if (frameDrawnV === latestV && !dirty) return Promise.resolve();
+    return new Promise(function (resolve) {
+      drawWaiters.push(resolve);
+      if (picked) {
+        reselect = picked.k;
+        reselectKey = foreign ? picked.key : null; // moved by others: found by its fingerprint, or not at all
+      }
+      redraw(false);
+      setTimeout(drawn, 15000);
+    });
+  }
+  function flush(forElement) {
     // before anything that touches or takes the document: save what is typed in the preview, and apply what was
     // changed in the HTML tab (as Froala and CKEditor do when their code view is left). If the HTML tab cannot be
     // applied (the document moved on, or the person declines a warning) the action does not happen.
-    return flushTyping().then(function () {
-      if (!sourceDirty) return;
-      return applySourceNow().then(function (ok) {
-        if (!ok) throw new Error("HTML 탭에서 고친 것을 적용하지 못해 멈췄습니다 — HTML 탭에서 확인해 주세요.");
+    return flushTyping()
+      .then(function () {
+        if (!sourceDirty) return;
+        return applySourceNow().then(function (ok) {
+          if (!ok) throw new Error("HTML 탭에서 고친 것을 적용하지 못해 멈췄습니다 — HTML 탭에서 확인해 주세요.");
+        });
+      })
+      .then(function () {
+        if (!forElement) return;
+        var had = !!picked;
+        return ensureDrawn().then(function () {
+          if (had && !picked) {
+            var lost = new Error("고른 요소를 지금 판에서 찾지 못했습니다 — 다시 골라 주세요.");
+            lost.lostPick = true;
+            throw lost;
+          }
+        });
       });
-    });
   }
+  // the preview's saves, sent one at a time (the preview waits for each answer before the next)
+  function relay(m) {
+    var path = { block: "/block", split: "/split", join: "/join" }[m.op];
+    if (!path || !m.body || typeof m.body !== "object") return;
+    post(path, m.body)
+      .then(function (d) {
+        if (typeof d.v === "number") {
+          mine[d.v] = true;
+          if (d.prev === frameV) {
+            frameV = d.v; // the preview already shows it: no redraw
+            setLabel(d.v, d.changed !== false && d.v !== latestV);
+          }
+        }
+        // the picked element was the block typed in: keep its number and fingerprint as they are now
+        var now = d.block || d.head;
+        if (picked && now && m.body.key === picked.key) Object.assign(picked, { k: now.k, key: now.key });
+        toFrame({ kind: "written", id: m.id, ok: true, d: d });
+      })
+      .catch(function (err) { toFrame({ kind: "written", id: m.id, ok: false, error: err.message }); });
+  }
+
+  // ── the formatting toolbar (서식 도구 모음) ─────────────────────────
+  var toolbar = $("[data-toolbar]");
+  var tbNote = $("[data-toolbar-note]");
+  var tbNoteText = tbNote.textContent;
+  var noteTimer = null;
+  function showToolbar() {
+    toolbar.hidden = tab !== "edit";
+    toolbar.querySelectorAll("[data-cmd]").forEach(function (c) { c.disabled = !frameOpen; });
+    toolbar.classList.toggle("on", frameOpen);
+    if (!frameOpen) tbNote.textContent = tbNoteText;
+  }
+  function toolbarNote(t) {
+    tbNote.textContent = t;
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(function () { tbNote.textContent = frameOpen ? "" : tbNoteText; }, 4000);
+  }
+  function fillFonts(list) {
+    var box = toolbar.querySelector('[data-cmd="fontName"]');
+    while (box.options.length > 1) box.remove(1);
+    list.forEach(function (name) {
+      var o = document.createElement("option");
+      o.value = name;
+      o.textContent = name;
+      box.appendChild(o);
+    });
+    box.title = list.length ? "글꼴 — 이 문서가 가진 서체" : "글꼴 — 이 문서는 따로 가진 서체가 없습니다";
+  }
+  function showCaret(m) {
+    if (frameOpen && tbNote.textContent === tbNoteText) tbNote.textContent = "";
+    var block = toolbar.querySelector('[data-cmd="block"]');
+    var known = Array.prototype.some.call(block.options, function (o) { return o.value === m.tag; });
+    block.value = known ? m.tag : "";
+    block.disabled = !frameOpen || !m.retag;
+    ["bold", "italic", "underline", "strike"].forEach(function (name) {
+      var b = toolbar.querySelector('[data-state="' + name + '"]');
+      if (b) b.setAttribute("aria-pressed", String(!!m[name]));
+    });
+    toolbar.querySelectorAll('[data-cmd="align"]').forEach(function (b) {
+      b.setAttribute("aria-pressed", String(b.getAttribute("data-value") === m.align));
+    });
+    toolbar.querySelector('[data-cmd="unlink"]').disabled = !frameOpen || !m.link;
+  }
+  function run(name, value) {
+    toFrame({ kind: "cmd", name: name, value: value || "" });
+  }
+  toolbar.querySelectorAll("button[data-cmd]").forEach(function (b) {
+    b.addEventListener("mousedown", function (ev) { ev.preventDefault(); }); // keep the caret in the preview
+    b.addEventListener("click", function () {
+      var name = b.getAttribute("data-cmd");
+      if (name === "link") {
+        var address = prompt("링크 주소 (https://…, mailto:…, #자리, 상대 경로)", "https://");
+        if (address == null) return;
+        address = address.trim();
+        if (!address || /^(javascript|data|vbscript):/i.test(address) || /[\s<>"']/.test(address)) {
+          toolbarNote("쓸 수 없는 링크 주소입니다.");
+          return;
+        }
+        return run("link", address);
+      }
+      run(name, b.getAttribute("data-value"));
+    });
+  });
+  toolbar.querySelectorAll("select[data-cmd]").forEach(function (box) {
+    box.addEventListener("change", function () {
+      run(box.getAttribute("data-cmd"), box.value);
+      if (box.getAttribute("data-cmd") === "fontSize") box.selectedIndex = 0;
+    });
+  });
+  toolbar.querySelectorAll('input[type="color"][data-cmd]').forEach(function (input) {
+    input.addEventListener("change", function () { run(input.getAttribute("data-cmd"), input.value); });
+  });
+  // Ctrl+Z / Ctrl+Y on the page (outside the request box and the HTML tab): the document's undo and redo
+  document.addEventListener("keydown", function (ev) {
+    if (!(ev.ctrlKey || ev.metaKey) || ev.altKey) return;
+    var t = ev.target;
+    if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+    var k = (ev.key || "").toLowerCase();
+    if (k === "z" && !ev.shiftKey) { ev.preventDefault(); $("[data-undo]").click(); }
+    else if (k === "y" || (k === "z" && ev.shiftKey)) { ev.preventDefault(); $("[data-redo]").click(); }
+  });
 
   // ── tabs: 편집 · HTML · 미리보기 ────────────────────────────────────
   var sourceBox = $("[data-source]");
@@ -326,6 +482,7 @@
       sourceBox.hidden = !html;
       $(".stage").classList.toggle("editing", name === "edit");
       toFrame({ kind: "mode", on: name === "edit" });
+      showToolbar();
       if (html) loadSource();
     }).catch(function (err) { flash(err.message); });
   }
@@ -405,6 +562,7 @@
           return false;
         }
         sourceDirty = false;
+        if (typeof d.v === "number") mine[d.v] = true;
         var done = d.changed ? "적용했습니다 — 판 " + d.v + "." : "바뀐 곳이 없습니다.";
         sourceNote.textContent = done;
         if (d.changed && tab === "html") return loadSource().then(function () { sourceNote.textContent = done; return true; });
@@ -437,7 +595,13 @@
         node.className = "path-step";
         node.title = "이것을 고르기";
         node.addEventListener("click", function () {
-          flush().then(function () { toFrame({ kind: "select", k: step.k, reveal: true }); });
+          // what the person picks wins: the latest version is drawn first (the picked element found again there),
+          // then the ancestor at this place of its path is picked
+          var depth = i;
+          flush(true).then(function () {
+            var now = picked && picked.path && picked.path.length === el.path.length ? picked.path[depth] : null;
+            toFrame({ kind: "select", k: now && now.tag === step.tag ? now.k : step.k, reveal: true });
+          }).catch(function (err) { flash(err.message); });
         });
       } else {
         node = document.createElement("span");
@@ -469,9 +633,10 @@
       }
       var target = picked;
       setOpsBusy(true); // until the next version is drawn and tells which element is picked there
-      flush()
+      flush(true)
         .then(function () { return post("/element", { k: picked.k, key: picked.key, op: op }); })
         .then(function (d) {
+          if (typeof d.v === "number") mine[d.v] = true;
           if (op === "del") { setPicked(null); setOpsBusy(false); }
           else reselect = d.select;
         })
@@ -489,10 +654,13 @@
       data.append("key", target.key);
       data.append("file", blob, file.name);
       setOpsBusy(true);
-      flush()
+      flush(true)
         .then(function () { data.set("k", picked ? picked.k : target.k); data.set("key", picked ? picked.key : target.key); })
         .then(function () { return post(imageMode === "insert" ? "/insert-image" : "/image", data, true); })
-        .then(function (d) { reselect = imageMode === "insert" ? d.select : target.k; })
+        .then(function (d) {
+          if (typeof d.v === "number") mine[d.v] = true;
+          reselect = imageMode === "insert" ? d.select : picked ? picked.k : target.k;
+        })
         .catch(function (err) { setOpsBusy(false); flash(err.message); });
     });
   });
@@ -520,19 +688,19 @@
   $("[data-redo]").addEventListener("click", function () { flush().then(function () { return post("/redo"); }).catch(function (e) { flash(e.message); }); });
   // leaving the editor: 목록 saves first; a reload or closing the tab asks the browser to warn while something is unsaved
   $(".home-link").addEventListener("click", function (ev) {
-    if (!typing && !saving && !sourceDirty) return;
+    if (!dirty && !sourceDirty) return;
     ev.preventDefault();
     var href = this.href;
     flush().then(function () { location.href = href; }).catch(function (err) { flash(err.message); });
   });
   window.addEventListener("beforeunload", function (ev) {
-    if (!typing && !saving && !sourceDirty) return;
+    if (!dirty && !sourceDirty) return;
     toFrame({ kind: "flush" }); // try anyway: the save may still reach the server before the page goes
     ev.preventDefault();
     ev.returnValue = "";
   });
   $("[data-download]").addEventListener("click", function (ev) {
-    if (!typing && !saving && !sourceDirty) return; // nothing pending: the link downloads as it is
+    if (!dirty && !sourceDirty) return; // nothing pending: the link downloads as it is
     ev.preventDefault();
     var href = this.href;
     flush().then(function () { location.href = href; }).catch(function (err) { flash(err.message); });
@@ -543,7 +711,11 @@
     var body = text.value.trim();
     if (!body || running) return;
     setRunning(true);
-    flush()
+    flush(!!picked)
+      .catch(function (err) {
+        if (!err.lostPick) throw err;
+        flash("고른 요소를 지금 판에서 찾지 못해 요소 없이 보냅니다."); // the request still goes, without the pick
+      })
       .then(function () { return post("/send", { text: body, model: modelBox.value, picked: picked ? { k: picked.k, key: picked.key } : null }); })
       .then(function () { text.value = ""; })
       .catch(function (err) { setRunning(false); flash(err.message); });

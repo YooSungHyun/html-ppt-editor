@@ -84,8 +84,8 @@ def test_patch_keeps_existing_tags_byte_for_byte_and_drops_unknown_ones():
     changed = out[CARD.index("주말 방문이") :].split("</li>")[0]
     assert "<script" not in changed and "<img" not in changed and "onerror" not in changed
     assert "alert(1)" in changed  # the script's text is kept as plain text, harmless
-    assert "<span" not in changed  # a restyled span the source did not have is reduced to its text
-    assert "64%" in changed
+    # the browser re-spelled the span's colour (rgb for #F37321): the same colour, so the span stays as the source spelled it
+    assert '<span style="color:#F37321">64%</span>' in changed
 
 
 def test_patch_with_the_same_content_spelled_differently_changes_nothing():
@@ -165,9 +165,13 @@ def test_element_stale_key_is_refused():
         htmldoc.apply_element(SLIDES, k, "0" * 12, "del")
     changed = SLIDES.replace(
         "<h2>핵심 지표</h2>", "<h2>핵심</h2><p>new</p>"
-    )  # an element was added before it
+    )  # an element was added before it: the very element is still found by its fingerprint
+    assert "<h2>잘한 점</h2>" not in htmldoc.apply_element(changed, k, e.key, "del")[0]
+    twice = SLIDES.replace(
+        "<h2>핵심 지표</h2>", "<h2>잘한 점</h2>"
+    )  # now two elements are exactly it: which one is not known
     with pytest.raises(StaleError):
-        htmldoc.apply_element(changed, k, e.key, "del")
+        htmldoc.apply_element(twice, k + 5, e.key, "del")
 
 
 def test_describe_element_hides_data_and_caps_length():
@@ -517,3 +521,154 @@ def test_element_lines_for_the_html_tab():
     k, e = _elem(SLIDES, "section", 'id="s3"')
     assert htmldoc.element_lines(SLIDES, k, e.key) == (36, 44)
     assert htmldoc.element_lines(SLIDES, k, "0" * 12) is None
+
+
+# ── typing like a word processor: empty blocks, toolbar styles, links, splitting with Enter ──
+def _el(src, tag, has=""):
+    return next(
+        (k, e) for k, e in enumerate(htmldoc.elements(src)) if e.tag == tag and has in src[e.start : e.end]
+    )
+
+
+def test_empty_text_blocks_can_be_typed_into_but_empty_boxes_cannot():
+    src = '<body><p></p><table><tr><td> </td><td><br></td></tr></table><div class="overlay"></div><li></li></body>'
+    tags = [f.tag for f in htmldoc.fragments(src)]
+    assert tags == ["p", "td", "td", "li"]  # an empty <div> (an overlay, a spacer) is not text
+
+
+def test_toolbar_span_styles_are_kept_cleaned_and_fonts_must_be_the_documents():
+    src = "<style>@font-face{font-family:'Pretendard';src:url(x.woff2)}</style><body><p>가나다</p></body>"
+    k, e = _el(src, "p")
+    new = (
+        '가<span style="color: rgb(208, 48, 48); background-color: #ffee00;">나</span>'
+        '<span style="font-family: &quot;Pretendard&quot;; font-size: 1.25em;">다</span>'
+        '<span style="font-family: Comic Sans MS;">라</span><span style="position: fixed; color: red">마</span>'
+    )
+    out, w = htmldoc.patch_block(src, k, e.key, new)
+    assert '<span style="color: #d03030; background-color: #ffee00">나</span>' in out
+    assert '<span style="font-family: &quot;Pretendard&quot;; font-size: 1.25em">다</span>' in out
+    assert "Comic" not in out and "</span>라<span" in out  # a typeface the document lacks: just the text
+    assert "position" not in out and '<span style="color: red">마</span>' in out
+    assert htmldoc.document_fonts(src) == ["Pretendard"]
+    link = '<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700&amp;family=Gowun+Dodum&display=swap" rel="stylesheet">'
+    assert htmldoc.document_fonts(link) == ["Noto Sans KR", "Gowun Dodum"]
+
+
+def test_links_need_a_safe_address_and_a_kept_span_changes_only_the_changed_declaration():
+    src = '<body><p>보기 <span class="hl" style="color:#F37321;--w:2">강조</span></p></body>'
+    k, e = _el(src, "p")
+    out, _ = htmldoc.patch_block(
+        src,
+        k,
+        e.key,
+        '<a href="javascript:alert(1)">보기</a> <span class="hl" style="color: rgb(0, 0, 255); --w:2">강조</span>',
+    )
+    assert "javascript" not in out and "<a" not in out
+    assert (
+        '<span class="hl" style="color: #0000ff;--w:2">강조</span>' in out
+    )  # the other declaration stays as spelled
+    out, _ = htmldoc.patch_block(
+        src,
+        k,
+        e.key,
+        '<a href="https://example.com/a?b=1&amp;c=2">보기</a> <span class="hl" style="color:#F37321;--w:2">강조</span>',
+    )
+    assert '<a href="https://example.com/a?b=1&amp;c=2">보기</a>' in out
+    assert htmldoc.safe_href("mailto:a@b.c") and htmldoc.safe_href("#s3") and htmldoc.safe_href("../x.html")
+    assert (
+        not htmldoc.safe_href("data:text/html,x")
+        and not htmldoc.safe_href("vbscript:x")
+        and not htmldoc.safe_href(' x" onclick="')
+    )
+
+
+def test_alignment_and_paragraph_style_change_only_the_start_and_end_tag():
+    src = '<body>\n  <p class="lead" style="--lh:1.4">본문</p>\n  <p>다음</p>\n</body>'
+    k, e = _el(src, "p", "본문")
+    out, w = htmldoc.patch_block(src, k, e.key, "본문", align="center", tag="h2")
+    assert (
+        out
+        == '<body>\n  <h2 class="lead" style="--lh:1.4; text-align: center">본문</h2>\n  <p>다음</p>\n</body>'
+    )
+    assert (w.k, w.src, w.shift) == (k, "본문", 0)
+    back, _ = htmldoc.patch_block(out, w.k, w.key, "본문", align="", tag="p")
+    assert back == src
+    k2, e2 = _el(src, "p", "다음")
+    with pytest.raises(htmldoc.DocError):
+        htmldoc.patch_block(
+            "<body><ul><li>a</li></ul></body>",
+            1,
+            htmldoc.elements("<body><ul><li>a</li></ul></body>")[1].key,
+            "a",
+            tag="h2",
+        )
+    unchanged, _ = htmldoc.patch_block(src, k2, e2.key, "다음")
+    assert unchanged == src
+
+
+def test_enter_splits_a_block_without_copying_its_id_on_its_own_line():
+    src = '<body>\r\n    <p id="intro" class="x">첫째 둘째</p>\r\n    <p>끝</p>\r\n</body>'
+    k, e = _el(src, "p", "첫째")
+    out, head, tail = htmldoc.split_block(src, k, e.key, "첫째 ", "둘째")
+    assert (
+        out
+        == '<body>\r\n    <p id="intro" class="x">첫째 </p>\r\n    <p class="x">둘째</p>\r\n    <p>끝</p>\r\n</body>'
+    )
+    assert (head.k, tail.k, tail.src, tail.shift_from, tail.shift) == (k, k + 1, "둘째", k + 1, 1)
+    assert htmldoc.elements(out)[tail.k].key == tail.key
+    # the new block can be typed into at once by its number (Enter at the end: an empty block)
+    out2, h2, t2 = htmldoc.split_block(out, tail.k, tail.key, "둘째", "")
+    assert '<p class="x">둘째</p>\r\n    <p class="x"></p>\r\n    <p>끝</p>' in out2
+    out3, w = htmldoc.patch_block(out2, t2.k, t2.key, "셋째<br>")
+    assert '<p class="x">셋째</p>' in out3 and "\n" not in out3.replace("\r\n", "")
+
+
+def test_enter_at_the_end_of_a_heading_makes_a_paragraph_and_in_a_list_an_item():
+    src = '<body><h2 id="t">제목</h2><ul><li class="i">하나</li></ul></body>'
+    k, e = _el(src, "h2")
+    out, _, tail = htmldoc.split_block(src, k, e.key, "제목", "", as_p=True)
+    assert out.startswith('<body><h2 id="t">제목</h2><p></p><ul>') and tail.src == ""
+    with pytest.raises(htmldoc.DocError):
+        htmldoc.split_block(
+            src, k, e.key, "제", "목", as_p=True
+        )  # in the middle of a heading: a heading again
+    k, e = _el(src, "li")
+    out, _, _ = htmldoc.split_block(src, k, e.key, "하", "나")
+    assert '<li class="i">하</li><li class="i">나</li>' in out
+
+
+def test_a_table_cell_is_never_split_and_an_item_without_an_end_tag_stays_so():
+    src = "<body><table><tr><td>a b</td></tr></table><ul><li>x y<li>z</ul></body>"
+    k, e = _el(src, "td")
+    with pytest.raises(htmldoc.DocError, match="Shift"):
+        htmldoc.split_block(src, k, e.key, "a ", "b")
+    k, e = _el(src, "li", "x y")
+    out, _, tail = htmldoc.split_block(src, k, e.key, "x ", "y")
+    assert "<ul><li>x <li>y<li>z</ul>" in out
+    assert [f.tag for f in htmldoc.fragments(out)][-3:] == ["li", "li", "li"]
+
+
+def test_backspace_joins_a_block_with_the_one_before_it_the_opposite_of_enter():
+    src = '<body>\r\n  <p id="a" class="x">첫째 둘째</p>\r\n  <p>끝</p>\r\n</body>'
+    k, e = _el(src, "p", "첫째")
+    out, _, tail = htmldoc.split_block(src, k, e.key, "첫째 ", "둘째")
+    back, w = htmldoc.join_blocks(out, tail.k, tail.key, "첫째 둘째")
+    assert back == src and (w.k, w.src, w.shift) == (k, "첫째 둘째", -1)
+    k2, e2 = _el(src, "p", "첫째")
+    with pytest.raises(htmldoc.DocError, match="이을"):
+        htmldoc.join_blocks(src, k2, e2.key, "x")  # the first block of its box: nothing before it
+    mixed = "<body><div><p>a</p>text<p>b</p></div><table><tr><td>c</td><td>d</td></tr></table></body>"
+    kb, eb = _el(mixed, "p", ">b<")
+    with pytest.raises(htmldoc.DocError):
+        htmldoc.join_blocks(mixed, kb, eb.key, "ab")  # text between them
+    kd, ed = _el(mixed, "td", ">d<")
+    with pytest.raises(htmldoc.DocError):
+        htmldoc.join_blocks(mixed, kd, ed.key, "cd")  # table cells are never joined
+
+
+def test_the_font_box_lists_fonts_the_css_names_besides_the_ones_it_brings():
+    src = (
+        "<style>@font-face{font-family:'Pretendard'} body{font-family: 'Noto Sans KR', \"Malgun Gothic\", sans-serif}"
+        ' h1{font-family:var(--title), serif}</style><p style="font-family: Gowun Dodum">x</p>'
+    )
+    assert htmldoc.document_fonts(src) == ["Pretendard", "Noto Sans KR", "Malgun Gothic", "Gowun Dodum"]

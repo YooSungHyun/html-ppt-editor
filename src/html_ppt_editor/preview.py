@@ -59,6 +59,7 @@ def frame_html(doc_id: str, src: str, version: int, view: dict | None) -> str:
         "v": version,
         "frags": frag_src,
         "elems": [{"key": e.key, "tag": e.tag} for e in elems],
+        "fonts": htmldoc.document_fonts(src),  # the typefaces the toolbar offers (the document's own)
         # the slides/cards (the outline's units), as element markers in order: measured for overflow
         "units": [k for u in htmldoc.units(src) for k, e in enumerate(elems) if e.node == u.node],
         "scroll": (view or {}).get("scroll") or {},

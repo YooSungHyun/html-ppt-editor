@@ -17,7 +17,7 @@
 <div class="work">
   <section class="stage" aria-label="문서">
     <div class="tabs" role="tablist" aria-label="보기">
-      <button role="tab" class="tab" data-tab="edit" aria-selected="true" title="화면 그대로 고칩니다: 글은 두 번 눌러 쓰고, 요소는 한 번 눌러 고릅니다">편집</button>
+      <button role="tab" class="tab" data-tab="edit" aria-selected="true" title="화면 그대로 고칩니다: 글을 누르면 그 자리에서 쓰고, 글이 아닌 곳을 누르면 그 요소를 고릅니다">편집</button>
       <button role="tab" class="tab" data-tab="html" aria-selected="false" title="HTML 소스를 직접 고칩니다">HTML</button>
       <button role="tab" class="tab" data-tab="view" aria-selected="false" title="브라우저에서 보이는 그대로 — 링크와 문서의 스크립트가 동작합니다">미리보기</button>
       <div class="widths" role="group" aria-label="화면 폭">
@@ -25,6 +25,36 @@
         <button type="button" class="width" data-width="768" aria-pressed="false" title="태블릿 폭 768px">태블릿</button>
         <button type="button" class="width" data-width="390" aria-pressed="false" title="휴대폰 폭 390px">휴대폰</button>
       </div>
+    </div>
+    <div class="toolbar" data-toolbar role="toolbar" aria-label="서식 도구 모음">
+      <select data-cmd="block" aria-label="문단 형식" title="문단 형식 — 본문과 제목끼리 바꿉니다" disabled>
+        <option value="p">본문</option><option value="h1">제목 1</option><option value="h2">제목 2</option><option value="h3">제목 3</option>
+        <option value="h4">제목 4</option><option value="h5">제목 5</option><option value="h6">제목 6</option><option value="" hidden>—</option>
+      </select>
+      <select data-cmd="fontName" aria-label="글꼴" title="글꼴 — 이 문서가 가진 서체" disabled><option value="">기본 글꼴</option></select>
+      <select data-cmd="fontSize" aria-label="글자 크기" title="글자 크기 — 둘레 글에 견준 크기" disabled>
+        <option value="" hidden>크기</option><option value="0.85em">작게</option><option value="">보통</option>
+        <option value="1.25em">크게</option><option value="1.5em">더 크게</option><option value="2em">아주 크게</option>
+      </select>
+      <span class="tb-sep" aria-hidden="true"></span>
+      <button type="button" class="tb" data-cmd="bold" data-state="bold" aria-pressed="false" title="굵게 (Ctrl+B)" disabled><b>가</b></button>
+      <button type="button" class="tb" data-cmd="italic" data-state="italic" aria-pressed="false" title="기울임 (Ctrl+I)" disabled><i>가</i></button>
+      <button type="button" class="tb" data-cmd="underline" data-state="underline" aria-pressed="false" title="밑줄 (Ctrl+U)" disabled><u>가</u></button>
+      <button type="button" class="tb" data-cmd="strikeThrough" data-state="strike" aria-pressed="false" title="취소선" disabled><s>가</s></button>
+      <label class="tb tb-color" title="글자색 — 고른 글에"><span>글자색</span><input type="color" data-cmd="foreColor" value="#d03030" disabled></label>
+      <label class="tb tb-color" title="배경색 — 고른 글 뒤에"><span>배경색</span><input type="color" data-cmd="backColor" value="#fff3a0" disabled></label>
+      <span class="tb-sep" aria-hidden="true"></span>
+      <button type="button" class="tb" data-cmd="link" title="링크 넣기 — 고른 글에" disabled>링크</button>
+      <button type="button" class="tb" data-cmd="unlink" title="링크 빼기" disabled>링크 빼기</button>
+      <button type="button" class="tb" data-cmd="removeFormat" title="서식 지우기 — 고른 글의 굵게·색·크기 같은 꾸밈을 뺍니다" disabled>서식 지우기</button>
+      <span class="tb-sep" aria-hidden="true"></span>
+      <button type="button" class="tb tb-icon" data-cmd="align" data-value="left" aria-pressed="false" title="왼쪽 정렬" aria-label="왼쪽 정렬" disabled><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 3h12"/><path d="M2 6.5h8"/><path d="M2 10h12"/><path d="M2 13.5h7"/></svg></button>
+      <button type="button" class="tb tb-icon" data-cmd="align" data-value="center" aria-pressed="false" title="가운데 정렬" aria-label="가운데 정렬" disabled><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 3h12"/><path d="M4 6.5h8"/><path d="M2 10h12"/><path d="M5 13.5h6"/></svg></button>
+      <button type="button" class="tb tb-icon" data-cmd="align" data-value="right" aria-pressed="false" title="오른쪽 정렬" aria-label="오른쪽 정렬" disabled><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 3h12"/><path d="M6 6.5h8"/><path d="M2 10h12"/><path d="M7 13.5h7"/></svg></button>
+      <button type="button" class="tb tb-icon" data-cmd="align" data-value="justify" aria-pressed="false" title="양쪽 정렬" aria-label="양쪽 정렬" disabled><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 3h12"/><path d="M2 6.5h12"/><path d="M2 10h12"/><path d="M2 13.5h8"/></svg></button>
+      <span class="tb-note" data-toolbar-note>글을 누르면 그 자리에서 쓰고 꾸밀 수 있습니다.</span>
+      <button type="button" class="tb" data-cmd="cancel" title="이 덩어리에 쓴 것을 버림 (Esc)" disabled>취소</button>
+      <button type="button" class="tb tb-save" data-cmd="save" title="저장 — 다른 곳을 누르거나 다른 일을 해도 저장됩니다" disabled>저장</button>
     </div>
     <p class="notice warn" data-missing hidden></p>
     <p class="notice warn" data-overflow hidden></p>

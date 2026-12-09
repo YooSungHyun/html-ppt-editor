@@ -231,12 +231,19 @@ def test_element_ops_return_the_element_to_keep_selected(client):
     assert r["v"] == 1 and r["select"] is not None
     now = client.get(f"/docs/{doc}/download").content.decode()
     assert now.index('id="s3"') < now.index('id="s2"')
+    # the same element under an older number (a second 위로 before the preview was drawn again): found by its fingerprint
+    again = client.post(
+        f"/docs/{doc}/element", json={"k": k, "key": e.key, "op": "up"}, headers=ORIGIN
+    ).json()
+    assert again["v"] == 2
+    now = client.get(f"/docs/{doc}/download").content.decode()
+    assert now.index('id="s3"') < now.index('id="s1"')
     assert (
         client.post(
-            f"/docs/{doc}/element", json={"k": k, "key": e.key, "op": "up"}, headers=ORIGIN
+            f"/docs/{doc}/element", json={"k": k, "key": "0" * 12, "op": "up"}, headers=ORIGIN
         ).status_code
         == 409
-    )  # stale
+    )  # an element the document does not have (any more)
     assert (
         client.post(
             f"/docs/{doc}/element", json={"k": k, "key": e.key, "op": "explode"}, headers=ORIGIN
@@ -482,3 +489,43 @@ def test_html_tab_gives_the_picked_elements_lines(client):
         if e.tag == "section" and 'id="s3"' in src[e.start : e.end]
     )
     assert client.get(f"/docs/{doc}/source", params={"k": k, "key": e.key}).json()["lines"] == [36, 44]
+
+
+def test_typing_saves_by_element_number_and_enter_splits_with_new_numbers(client):
+    doc = _upload(client, "slides.html", (FIX / "slides.html").read_bytes())
+    src = (FIX / "slides.html").read_text(encoding="utf-8")
+    elems = htmldoc.elements(src)
+    k = next(i for i, e in enumerate(elems) if e.tag == "h2" and "잘한 점" in src[e.start : e.end])
+    r = client.post(
+        f"/docs/{doc}/split",
+        json={"k": k, "key": elems[k].key, "head": "잘한 점", "tail": "", "as_p": True},
+        headers=ORIGIN,
+    ).json()
+    assert (
+        r["prev"] == 0
+        and r["v"] == 1
+        and r["tail"]["k"] == r["tail"]["shift_from"] == k + 1
+        and r["tail"]["shift"] == 1
+    )
+    t = r["tail"]
+    r2 = client.post(
+        f"/docs/{doc}/block",
+        json={"k": t["k"], "key": t["key"], "new": "새 문단", "align": "center"},
+        headers=ORIGIN,
+    ).json()
+    assert r2["changed"] and r2["prev"] == 1 and r2["block"]["src"] == "새 문단"
+    now = client.get(f"/docs/{doc}/download").content.decode()
+    assert now == src.replace(
+        "<h2>잘한 점</h2>", '<h2>잘한 점</h2>\n  <p style="text-align: center">새 문단</p>', 1
+    )
+    hist = [e for e in client.get(f"/docs/{doc}/events?once=1").json()["events"] if e["type"] == "edit"]
+    assert "문단 나눔" in hist[0]["what"] and "정렬 가운데" in hist[1]["what"]
+    # unchanged → no version; a refused split (a cell, or a stale number) says why
+    same = client.post(
+        f"/docs/{doc}/block", json={"k": t["k"], "key": r2["block"]["key"], "new": "새 문단"}, headers=ORIGIN
+    ).json()
+    assert same["changed"] is False and same["v"] == 2
+    bad = client.post(
+        f"/docs/{doc}/split", json={"k": 0, "key": "0" * 12, "head": "", "tail": ""}, headers=ORIGIN
+    )
+    assert bad.status_code == 409

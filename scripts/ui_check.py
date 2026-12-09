@@ -252,7 +252,7 @@ def main() -> int:
             page.keyboard.press("Control+End")
             page.keyboard.type("!")
             page.screenshot(path=str(out / "C1-typing.png"))
-            page.keyboard.press("Enter")
+            page.click('[data-cmd="save"]')  # the toolbar's 저장 (Enter now splits the block)
             expect(page.locator("[data-ver]")).to_have_text(f"판 {v_hand}", timeout=15000)
             frame = page.locator("iframe[data-frame]").content_frame
             expect(frame.locator("h2", has_text="합니다!")).to_be_visible()
@@ -262,9 +262,9 @@ def main() -> int:
             ).dblclick()  # a paragraph of normal weight (a heading is bold already)
             expect(frame.locator(".hpe-editing")).to_be_visible()
             page.keyboard.press("Control+a")
-            frame.locator("#hpe-bar button", has_text="굵게").click()
+            page.click('[data-cmd="bold"]')
             page.screenshot(path=str(out / "C2-bold-bar.png"))
-            frame.locator("#hpe-bar button", has_text="저장").click()
+            page.click('[data-cmd="save"]')
             expect(page.locator("[data-ver]")).to_have_text(f"판 {v_hand + 1}", timeout=15000)
             with page.expect_download() as dl:
                 page.click("[data-download]")
@@ -348,8 +348,9 @@ def main() -> int:
             frame.locator("h2", has_text="석 달 연속").dblclick()
             expect(frame.locator(".hpe-editing")).to_be_visible()
             page.keyboard.press("Control+a")
-            frame.locator("#hpe-bar button", has_text="굵게").click()
-            hint_text = frame.locator("#hpe-bar .hpe-hint").inner_text()
+            page.click('[data-cmd="bold"]')
+            page.wait_for_timeout(300)
+            hint_text = page.locator("[data-toolbar-note]").inner_text()
             check(
                 "D: bold on a bold heading explains why nothing changes", "이미 굵게" in hint_text, hint_text
             )
@@ -377,7 +378,7 @@ def main() -> int:
                 and "꼭 보세요" in frame.locator(".hpe-editing").inner_text()
             )
             check("D: typing stays open while another change arrives", still)
-            page.keyboard.press("Enter")
+            page.click('[data-cmd="save"]')
             expect(page.locator("[data-ver]")).not_to_have_text(before, timeout=15000)
             page.wait_for_timeout(1500)
             src = page.evaluate("async (doc) => (await fetch(`/docs/${doc}/download`)).text()", doc_id)
@@ -406,7 +407,7 @@ def main() -> int:
                 [doc_id, n],
             )
             page.wait_for_timeout(1000)
-            page.keyboard.press("Enter")  # refused: the text changed under it
+            page.click('[data-cmd="save"]')  # refused: the text changed under it
             expect(page.locator(".ev.error").last).to_contain_text(
                 "그 사이 문서가 바뀌었습니다", timeout=10000
             )
@@ -446,13 +447,17 @@ def main() -> int:
                 2500
             )  # the page keeps where the person is, then the next redraw starts there
             page.click('[data-tab="edit"]')
-            frame.locator("p", has_text="여기를 고칩니다").dblclick()
+            frame.locator("p", has_text="여기를 고칩니다").click()
             page.keyboard.press("Control+End")
             page.keyboard.type(" (고침)")
-            page.keyboard.press("Enter")
+            page.click('[data-cmd="save"]')
             expect(page.locator("[data-ver]")).to_have_text("판 1", timeout=15000)
             positions = []
-            for op in (None, "[data-undo]", "[data-redo]"):  # three redraws in a row
+            for op in (
+                "[data-undo]",
+                "[data-redo]",
+                "[data-undo]",
+            ):  # three redraws in a row (a save of one's own typing draws nothing)
                 if op:
                     before = page.locator("[data-ver]").inner_text()
                     page.click(op)
@@ -772,6 +777,7 @@ def main() -> int:
             frame.locator("#s6 p").dblclick()
             expect(frame.locator(".hpe-editing")).to_be_visible()
             page.keyboard.type("x")
+            page.wait_for_timeout(300)  # a person does not reload within the same instant
             dialogs = []
 
             def on_dialog(d):
@@ -792,6 +798,350 @@ def main() -> int:
             frame.locator("#s3").click()
             check("S15: 미리보기 shows no editing marks", frame.locator(".hpe-sel").count() == 0)
             page.screenshot(path=str(out / "T1-tabs.png"))
+
+            # ── N: typing as in Namo — the toolbar, Enter / Backspace, and acting on elements after typing ──
+            from html_ppt_editor import htmldoc as hd
+
+            def view():
+                return next(fr for fr in page.frames if "/view/" in fr.url)
+
+            def upload(path):
+                page.goto(base + "/")
+                page.set_input_files("input[type=file]", str(path))
+                page.wait_for_url("**/docs/*")
+                expect(page.locator("iframe[data-frame]").content_frame.locator("body")).to_be_visible()
+                page.wait_for_timeout(600)
+                return page.url.rsplit("/", 1)[1], page.locator("iframe[data-frame]").content_frame
+
+            def source(doc):
+                return page.evaluate("async (doc) => (await fetch(`/docs/${doc}/download`)).text()", doc)
+
+            def wait_source(doc, pred, what, timeout=15.0):
+                end = time.time() + timeout
+                got = source(doc)
+                while not pred(got) and time.time() < end:
+                    page.wait_for_timeout(250)
+                    got = source(doc)
+                return got
+
+            def select_text(needle):
+                ok = view().evaluate(
+                    """(needle) => { const el = document.querySelector('.hpe-editing'); if (!el) return false;
+                    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
+                    while ((n = w.nextNode())) { const i = n.data.indexOf(needle); if (i >= 0) { const r = document.createRange();
+                    r.setStart(n, i); r.setEnd(n, i + needle.length); const s = getSelection(); s.removeAllRanges(); s.addRange(r); return true; } }
+                    return false; }""",
+                    needle,
+                )
+                page.wait_for_timeout(150)
+                return ok
+
+            def caret_after(needle):
+                view().evaluate(
+                    """(needle) => { const el = document.querySelector('.hpe-editing');
+                    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
+                    while ((n = w.nextNode())) { const i = n.data.indexOf(needle); if (i >= 0) { const r = document.createRange();
+                    r.setStart(n, i + needle.length); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); return; } } }""",
+                    needle,
+                )
+                page.wait_for_timeout(100)
+
+            def server_label(doc):
+                return page.evaluate(
+                    "async (doc) => (await (await fetch(`/docs/${doc}/state`)).json()).v", doc
+                )
+
+            # N1 one click types (no double click); the toolbar's colour, link, alignment, paragraph style, typeface
+            slides_src = SLIDES_FILE.read_text(encoding="utf-8")
+            doc_n, frame = upload(SLIDES_FILE)
+            frame.locator("#s6 p").click()
+            expect(frame.locator(".hpe-editing")).to_be_visible()
+            check(
+                "S16: one click opens the text and picks its block",
+                page.locator("[data-picked-tag]").inner_text() == "<p>",
+            )
+            page.keyboard.press("End")
+            page.keyboard.type(" 로 보내 주세요")
+            select_text("product-retro")
+            page.locator('input[data-cmd="foreColor"]').fill("#1a7f37")
+            select_text("질문은")
+            page.once("dialog", lambda d: d.accept("https://example.com/q?a=1&b=2"))
+            page.click('[data-cmd="link"]')
+            page.click('[data-cmd="align"][data-value="center"]')
+            select_text("보내 주세요")
+            page.select_option('[data-cmd="fontName"]', "Pretendard")
+            page.click('[data-cmd="save"]')
+            got = wait_source(doc_n, lambda t: "보내 주세요" in t and "text-align" in t, "N1")
+            line = next((ln for ln in got.splitlines() if "보내 주세요" in ln), "")
+            check(
+                "S16: colour, link, alignment and the document's typeface are written as such",
+                line.strip()
+                == '<p style="text-align: center"><a href="https://example.com/q?a=1&amp;b=2">질문은</a> #<span style="color: #1a7f37">product-retro</span> 채널로 로 <span style="font-family: Pretendard">보내 주세요</span></p>',
+                line,
+            )
+            check(
+                "S16: and nothing else in the file changed",
+                got.replace(line, "") == slides_src.replace("  <p>질문은 #product-retro 채널로</p>", ""),
+            )
+            # 서식 지우기 takes exactly that span off; 제목 2; Shift+Enter
+            frame.locator("#s6 p").click()
+            expect(frame.locator(".hpe-editing")).to_be_visible()
+            select_text("product-retro")
+            page.click('[data-cmd="removeFormat"]')
+            page.click('[data-cmd="save"]')
+            got = wait_source(doc_n, lambda t: "#product-retro 채널로" in t, "removeFormat")
+            check(
+                "S16: 서식 지우기 removes exactly that span",
+                "#product-retro 채널로" in got and 'font-family: Pretendard">보내 주세요' in got,
+            )
+            frame.locator("#s4 h2").click()
+            expect(frame.locator(".hpe-editing")).to_be_visible()
+            page.select_option('[data-cmd="block"]', "h3")
+            page.keyboard.press("End")
+            page.keyboard.press("Shift+Enter")
+            page.keyboard.type("둘째 줄")
+            page.click('[data-cmd="save"]')
+            got = wait_source(doc_n, lambda t: "둘째 줄" in t, "h3")
+            check(
+                "S16: 문단 형식 changes the tag; Shift+Enter writes a <br>",
+                "<h3>아쉬운 점<br>둘째 줄</h3>" in got,
+                next((ln for ln in got.splitlines() if "둘째 줄" in ln), ""),
+            )
+            # Ctrl+Z outside a text: the previous version
+            v_before = server_label(doc_n)
+            frame.locator("#s4").click(
+                position={"x": 6, "y": 6}
+            )  # the slide itself: picks it, closes the text
+            page.keyboard.press("Control+z")
+            expect(page.locator("[data-ver]")).not_to_have_text(f"판 {v_before}", timeout=10000)
+            check("S16: Ctrl+Z outside a text undoes the last version", "<h2>아쉬운 점</h2>" in source(doc_n))
+
+            # N2 at human speed, nothing awaited, on a deck with data: fonts: End, Enter, type, Enter, type
+            card_src = CARD.read_text(encoding="utf-8")
+            doc_c, frame = upload(CARD)
+            frame.locator("p", has_text="다음 호는").click()
+            page.keyboard.press("End")
+            page.keyboard.press("Enter")
+            page.keyboard.type("둘째 문단", delay=50)
+            page.keyboard.press("Enter")
+            page.keyboard.type("셋째", delay=50)
+            page.click('[data-cmd="save"]')
+            got = wait_source(doc_c, lambda t: "<p>셋째</p>" in t and "<p>둘째 문단</p>" in t, "N2")
+            indent = next(ln for ln in card_src.splitlines() if "다음 호는" in ln).split("<p>")[0]
+            want = card_src.replace(
+                "<p>다음 호는 11월 1일에 나옵니다.</p>",
+                f"<p>다음 호는 11월 1일에 나옵니다.</p>\n{indent}<p>둘째 문단</p>\n{indent}<p>셋째</p>",
+            )
+            check(
+                "S16: keys typed right after Enter land in order in the new paragraphs; every other byte the same",
+                got == want,
+            )
+            counts = []
+            for _ in range(4):
+                if source(doc_c) == card_src:
+                    break
+                before = page.locator("[data-ver]").inner_text()
+                page.click("[data-undo]")
+                expect(page.locator("[data-ver]")).not_to_have_text(before, timeout=10000)
+                page.wait_for_timeout(300)
+                now = source(doc_c)
+                counts.append(now.count("<p>둘째") + now.count("<p>셋째"))
+            check(
+                "S16: 되돌리기 takes back one split at a time",
+                source(doc_c) == card_src
+                and len(counts) >= 2
+                and all(a - b <= 1 for a, b in zip([2] + counts, counts, strict=False)),
+                str(counts),
+            )
+
+            # N3 a table cell: Enter is a line break; Enter in the middle then Ctrl+Z; Backspace joins; Hangul Enter
+            table_file = Path(data) / "table.html"
+            table_src = (
+                '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>표</title></head><body>\n<h2>분기 실적</h2>\n'
+                "<table>\n  <tr><th>분기</th><th>매출</th></tr>\n  <tr><td>1분기</td><td>120</td></tr>\n</table>\n"
+                "<p>표 아래 문단입니다.</p>\n</body></html>\n"
+            )
+            table_file.write_text(table_src, encoding="utf-8")
+            doc_t2, frame = upload(table_file)
+            frame.locator("td", has_text="1분기").click()
+            page.keyboard.press("End")
+            page.keyboard.press("Enter")
+            page.keyboard.type("(잠정)")
+            page.click('[data-cmd="save"]')
+            got = wait_source(doc_t2, lambda t: "(잠정)" in t, "cell")
+            check(
+                "S16: Enter in a table cell is a line break; the row keeps its cells",
+                "<tr><td>1분기<br>(잠정)</td><td>120</td></tr>" in got,
+            )
+            frame.locator("p", has_text="표 아래").click()
+            caret_after("표 아래")
+            page.keyboard.press("Enter")
+            page.keyboard.press("Control+z")
+            got = wait_source(
+                doc_t2,
+                lambda t: "<p>표 아래 문단입니다.</p>" in t and t.count("<p>") == 1,
+                "enter-undo",
+                timeout=10,
+            )
+            check(
+                "S16: Enter then Ctrl+Z at once: the paragraph is whole again",
+                "<p>표 아래 문단입니다.</p>" in got and got.count("<p>") == 1,
+            )
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(1500)
+            frame.locator("p", has_text="표 아래").click()
+            caret_after("표 아래")
+            page.keyboard.press("Enter")
+            wait_source(doc_t2, lambda t: t.count("<p>") == 2, "split")
+            page.keyboard.press("Backspace")  # the caret is at the start of the new paragraph
+            page.click('[data-cmd="save"]')
+            got = wait_source(doc_t2, lambda t: t.count("<p>") == 1, "join")
+            check(
+                "S16: Backspace at the start of a paragraph joins it to the one before",
+                "<p>표 아래 문단입니다.</p>" in got and got.count("<p>") == 1,
+            )
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(1500)
+            frame.locator("p", has_text="표 아래").click()
+            caret_after("표 아래")
+            made = view().evaluate(
+                """() => { const el = document.querySelector('.hpe-editing');
+                el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', keyCode: 229, isComposing: true, bubbles: true, cancelable: true}));
+                return document.querySelectorAll('[data-hpe-y]').length; }"""
+            )
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(300)
+            after = view().evaluate("() => document.querySelectorAll('[data-hpe-y]').length")
+            check(
+                "S16: an Enter while a Hangul syllable is composed does not split; the next Enter does, once",
+                made == 0 and after == 1,
+                f"{made} {after}",
+            )
+            page.keyboard.press("Escape")
+
+            # N4 acting on elements after typing: path bar, then 위로; a paragraph below the split point, then 삭제
+            doc_m, frame = upload(SLIDES_FILE)
+            frame.locator("#s3 li").first.click()
+            page.keyboard.press("End")
+            page.keyboard.press("Enter")
+            page.keyboard.type("둘째")
+            page.locator("[data-path] .path-step", has_text="section.slide").click()
+            page.wait_for_timeout(2500)
+            check(
+                "S15a/S16: after typing, the path bar's section stays picked",
+                page.locator("[data-picked-tag]").inner_text() == "<section>",
+                page.locator("[data-picked-tag]").inner_text(),
+            )
+            page.click('[data-op="up"]')
+            got = wait_source(doc_m, lambda t: t.index('id="s3"') < t.index('id="s2"'), "up")
+            check(
+                "S16: the section moved, with the split and the typing",
+                "<li>온보딩 단계를 5단계에서 3단계로 줄였다</li>\n    <li>둘째</li>" in got
+                and got.index('id="s3"') < got.index('id="s2"'),
+            )
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(1500)
+            frame.locator("#s6 p").click()
+            expect(page.locator("[data-picked-tag]")).to_have_text("<p>", timeout=5000)
+            before = source(doc_m)
+            page.click('[data-op="del"]')
+            got = wait_source(doc_m, lambda t: "질문은" not in t, "del")
+            check(
+                "S16: a paragraph below the split point is deleted, and only it",
+                got == before.replace("  <p>질문은 #product-retro 채널로</p>\n", ""),
+            )
+            # typed, then (unsaved) the path bar's parent, then 아래로: the section moves, the typing is kept
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(1500)
+            frame.locator("#s4 h2").click()
+            page.keyboard.press("End")
+            page.keyboard.type("!")
+            page.locator("[data-path] .path-step", has_text="section.slide").click()
+            page.wait_for_timeout(2500)
+            check(
+                "S15a: typed, then a path step: seconds later the panel still says <section>",
+                page.locator("[data-picked-tag]").inner_text() == "<section>",
+            )
+            page.click('[data-op="down"]')
+            got = wait_source(
+                doc_m, lambda t: "아쉬운 점!" in t and t.index('id="s4"') > t.index('id="s5"'), "down"
+            )
+            check(
+                "S15a: and 아래로 moves the section, with the typing",
+                "<h2>아쉬운 점!</h2>" in got and got.index('id="s4"') > got.index('id="s5"'),
+            )
+
+            # N5 a version made elsewhere while typing: the pick is found again by its fingerprint (or the action asks)
+            doc_f, frame = upload(SLIDES_FILE)
+            frame.locator("li", has_text="결제 오류").click()
+            page.keyboard.press("End")
+            page.keyboard.type(" (확인)")
+            now = source(doc_f)
+            k_h, e_h = next(
+                (k, e)
+                for k, e in enumerate(hd.elements(now))
+                if e.tag == "h2" and "핵심 지표" in now[e.start : e.end]
+            )
+            page.evaluate(
+                "async ([doc, k, key]) => fetch(`/docs/${doc}/element`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({k, key, op: 'dup'})})",
+                [doc_f, k_h, e_h.key],
+            )
+            page.wait_for_timeout(800)
+            before = source(doc_f)
+            page.click('[data-op="del"]')
+            got = wait_source(doc_f, lambda t: "결제 오류" not in t, "del-after-foreign", timeout=10)
+            asked = page.locator(".ev.error", has_text="다시 골라").count() > 0
+            saved = before.replace(
+                "<li>결제 오류가 두 번 났다</li>", "<li>결제 오류가 두 번 났다 (확인)</li>"
+            )
+            check(
+                "S16: after a version from elsewhere, 삭제 deletes the typed item or asks to pick again — nothing else",
+                got == saved.replace("    <li>결제 오류가 두 번 났다 (확인)</li>\n", "")
+                or (asked and "결제 오류" in got and got.count("<h2>핵심 지표</h2>") == 2),
+            )
+
+            # N6 a text only clicked holds nothing back: a version made through the API is drawn within 3 s; a reload does not ask
+            doc_q, frame = upload(SLIDES_FILE)
+            frame.locator("#s1 h1").click()
+            expect(frame.locator(".hpe-editing")).to_be_visible()
+            now = source(doc_q)
+            k_p, e_p = next(
+                (k, e)
+                for k, e in enumerate(hd.elements(now))
+                if e.tag == "p" and "질문은" in now[e.start : e.end]
+            )
+            page.evaluate(
+                "async ([doc, k, key]) => fetch(`/docs/${doc}/block`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({k, key, new: '질문은 메일로'})})",
+                [doc_q, k_p, e_p.key],
+            )
+            frame = page.locator("iframe[data-frame]").content_frame
+            expect(frame.locator("p", has_text="질문은 메일로")).to_be_visible(timeout=3000)
+            check(
+                "S15: a text only clicked does not hold back a version made elsewhere",
+                page.locator("[data-ver]").inner_text() == f"판 {server_label(doc_q)}",
+            )
+            frame.locator("#s1 p").click()
+            expect(frame.locator(".hpe-editing")).to_be_visible()
+            asked_reload = []
+            page.once("dialog", lambda d: (asked_reload.append(d.type), d.dismiss()))
+            page.reload()
+            page.wait_for_timeout(800)
+            check("S15: a reload with a text only clicked does not ask", not asked_reload, str(asked_reload))
+            # a line changed in the HTML tab and not applied, then 목록: it is in the file
+            page.click('[data-tab="html"]')
+            expect(page.locator("[data-source-text]")).to_be_visible()
+            page.wait_for_timeout(500)
+            text_now = page.locator("[data-source-text]").input_value()
+            page.locator("[data-source-text]").fill(
+                text_now.replace("<li>웹 버전 리뉴얼</li>", "<li>웹 버전 전면 리뉴얼</li>")
+            )
+            page.click(".home-link")
+            page.wait_for_url(base + "/")
+            check(
+                "S15: a line changed in the HTML tab and not applied is in the file after 목록",
+                "<li>웹 버전 전면 리뉴얼</li>" in source(doc_q),
+            )
+            page.screenshot(path=str(out / "N-toolbar.png"))
 
             # ── G (only with --real-deck) ─────────────────────────────
             if args.real_deck:

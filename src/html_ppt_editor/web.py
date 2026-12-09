@@ -261,6 +261,102 @@ def create_app(
                 result["picked_key"] = found[k].key
         return result
 
+    # ── typing in the preview: a block saved by its element number, and Enter splitting it ──
+    def written(w: htmldoc.Written) -> dict:
+        return {"k": w.k, "key": w.key, "src": w.src, "shift_from": w.shift_from, "shift": w.shift}
+
+    ALIGN_SAID = {"left": "왼쪽", "center": "가운데", "right": "오른쪽", "justify": "양쪽", "": "기본"}
+
+    @app.post("/docs/{doc_id}/block")
+    async def type_block(doc_id: str, request: Request):
+        body = await request.json()
+        k, key, new = body.get("k"), body.get("key"), body.get("new")
+        align, tag = body.get("align"), body.get("tag")
+        if not isinstance(k, int) or not isinstance(key, str) or not isinstance(new, str):
+            return fail("고친 글이 올바르지 않습니다.")
+        if align is not None and not isinstance(align, str) or tag is not None and not isinstance(tag, str):
+            return fail("서식이 올바르지 않습니다.")
+        got: dict = {}
+
+        def change(text: str):
+            got["prev"] = store.version(store.get(doc_id))
+            e = htmldoc.locate_element(text, k, key)
+            out, w = htmldoc.patch_block(text, k, key, new, align, tag or None)
+            got["w"] = w
+            if out == text:
+                return text, []
+            node = htmldoc.parse(text)[e.node]
+            old = text[node.open_end : node.close_start]
+            was, now_ = htmldoc.plain(old, 50), htmldoc.plain(w.src, 50)
+            parts = []
+            if was != now_:
+                parts.append(f"'{was}' → '{now_}'")
+            elif old != w.src:
+                parts.append("꾸밈만 바뀜")
+            if align is not None and align in ALIGN_SAID:
+                parts.append(f"정렬 {ALIGN_SAID[align]}")
+            if tag and tag != e.tag:
+                parts.append(f"문단 형식 <{tag}>")
+            return out, [f"<{e.tag}> " + ", ".join(parts or ["꾸밈만 바뀜"])]
+
+        done, error = human_change(doc_id, change)
+        if error:
+            return error
+        meta, changed = done
+        return {"changed": changed, "v": store.version(meta), "prev": got["prev"], "block": written(got["w"])}
+
+    @app.post("/docs/{doc_id}/split")
+    async def split(doc_id: str, request: Request):
+        body = await request.json()
+        k, key, head, tail = body.get("k"), body.get("key"), body.get("head"), body.get("tail")
+        if (
+            not isinstance(k, int)
+            or not isinstance(key, str)
+            or not isinstance(head, str)
+            or not isinstance(tail, str)
+        ):
+            return fail("나눌 글이 올바르지 않습니다.")
+        got: dict = {}
+
+        def change(text: str):
+            got["prev"] = store.version(store.get(doc_id))
+            e = htmldoc.locate_element(text, k, key)
+            out, h, t = htmldoc.split_block(text, k, key, head, tail, bool(body.get("as_p")))
+            got["h"], got["t"] = h, t
+            return out, [f"<{e.tag}> 문단 나눔: '{htmldoc.plain(h.src, 30)}' | '{htmldoc.plain(t.src, 30)}'"]
+
+        done, error = human_change(doc_id, change)
+        if error:
+            return error
+        meta, _ = done
+        return {
+            "v": store.version(meta),
+            "prev": got["prev"],
+            "head": written(got["h"]),
+            "tail": written(got["t"]),
+        }
+
+    @app.post("/docs/{doc_id}/join")
+    async def join(doc_id: str, request: Request):
+        body = await request.json()
+        k, key, merged = body.get("k"), body.get("key"), body.get("merged")
+        if not isinstance(k, int) or not isinstance(key, str) or not isinstance(merged, str):
+            return fail("이을 글이 올바르지 않습니다.")
+        got: dict = {}
+
+        def change(text: str):
+            got["prev"] = store.version(store.get(doc_id))
+            e = htmldoc.locate_element(text, k, key)
+            out, w = htmldoc.join_blocks(text, k, key, merged)
+            got["w"] = w
+            return out, [f"<{e.tag}> 앞 문단에 이음: '{htmldoc.plain(w.src, 40)}'"]
+
+        done, error = human_change(doc_id, change)
+        if error:
+            return error
+        meta, _ = done
+        return {"v": store.version(meta), "prev": got["prev"], "block": written(got["w"])}
+
     @app.post("/docs/{doc_id}/element")
     async def element_op(doc_id: str, request: Request):
         body = await request.json()

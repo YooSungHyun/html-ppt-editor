@@ -93,6 +93,20 @@ body.editor { height: 100vh; display: flex; flex-direction: column; overflow: hi
 .tab { border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: transparent; color: var(--graphite); padding: 6px 16px; margin-bottom: -1px; }
 .tab[aria-selected="true"] { background: var(--paper); color: var(--ink); border-color: var(--rule); font-weight: 600; }
 .tab:hover:not([aria-selected="true"]) { color: var(--ink); border-color: transparent; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 4px 6px; background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; font-size: 13px; }
+.toolbar select { font: inherit; font-size: 13px; padding: 3px 4px; max-width: 9.5em; }
+.toolbar .tb { font: inherit; font-size: 13px; min-width: 30px; padding: 3px 7px; border: 1px solid transparent; background: transparent; color: var(--ink); border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.toolbar .tb:hover:not(:disabled) { background: var(--blue-tint); }
+.toolbar .tb[aria-pressed="true"] { background: var(--blue-tint); border-color: #9fd0ea; color: var(--blue-deep); }
+.toolbar .tb:disabled, .toolbar select:disabled, .toolbar .tb-color:has(input:disabled) { color: #a3a9b0; }
+.toolbar .tb-icon svg { display: block; }
+.toolbar .tb-color { cursor: pointer; }
+.toolbar .tb-color input { width: 22px; height: 18px; padding: 0; border: 1px solid var(--rule); background: none; cursor: pointer; }
+.toolbar .tb-save { background: var(--blue); color: #fff; }
+.toolbar .tb-save:hover:not(:disabled) { background: var(--blue-deep); }
+.toolbar .tb-save:disabled { background: transparent; }
+.tb-sep { width: 1px; align-self: stretch; background: var(--rule); margin: 2px 3px; }
+.tb-note { margin-left: auto; color: var(--graphite); font-size: 12px; padding: 0 6px; }
 .widths { margin-left: auto; display: flex; gap: 2px; align-self: center; }
 .width { font-size: 12px; padding: 3px 9px; border-color: transparent; background: transparent; color: var(--graphite); }
 .width[aria-pressed="true"] { background: var(--blue-tint); color: var(--blue-deep); border-color: transparent; }

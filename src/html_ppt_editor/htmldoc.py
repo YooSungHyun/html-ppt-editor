@@ -18,6 +18,7 @@ edits a piece of text, write just that piece back into the source at that place 
 import hashlib
 import html
 import re
+import urllib.parse
 from collections import Counter
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
@@ -45,6 +46,12 @@ _BLOCK_STARTS = {
     "address", "article", "aside", "blockquote", "div", "dl", "fieldset", "figure", "footer", "form", "h1", "h2",
     "h3", "h4", "h5", "h6", "header", "hr", "main", "nav", "ol", "p", "pre", "section", "table", "ul",
 }  # fmt: skip
+# Text blocks that can be typed into even when empty (a new paragraph, an empty table cell or list item).
+EMPTY_OK = {
+    "p", "li", "h1", "h2", "h3", "h4", "h5", "h6", "td", "th", "dd", "dt", "blockquote", "figcaption",
+}  # fmt: skip
+HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+_BLANK = re.compile(r"(?:\s|<br\s*/?>)*", re.I)
 TEXT_STAMP = "data-hpe-t"
 ELEMENT_STAMP = "data-hpe-e"
 _STAMPS = re.compile(r' data-hpe-[te]="\d+"')
@@ -202,13 +209,15 @@ def fragments(src: str, nodes: list[Node] | None = None) -> list[Fragment]:
     ok = [
         n.closed
         and n.close_start is not None
-        and n.close_start > n.open_end
         and not n.opaque
         and n.tag not in VOID
         and n.tag not in ("html", "body")
         and _in_body(nodes, n)
         and _all_inline(nodes, i)
-        and _has_text(nodes, i)
+        and (
+            (n.close_start > n.open_end and _has_text(nodes, i))
+            or (n.tag in EMPTY_OK and _BLANK.fullmatch(src[n.open_end : n.close_start]) is not None)
+        )
         for i, n in enumerate(nodes)
     ]
     found = []
@@ -335,41 +344,265 @@ def _canon(fragment: str) -> list[tuple]:
     return out
 
 
-def clean_fragment(new: str, old: str) -> str:
-    """The edited fragment, reduced to what a person may write by hand (see above). Text is escaped again."""
+# Styles a person may add with the toolbar (on a <span>), and how their values must look.
+_COLOR = re.compile(
+    r"#[0-9a-fA-F]{3,8}|rgba?\(\s*[\d.]+%?\s*,\s*[\d.]+%?\s*,\s*[\d.]+%?\s*(?:,\s*[\d.]+%?\s*)?\)|[a-zA-Z]{3,20}"
+)
+_STYLE_VALUES = {
+    "color": _COLOR,
+    "background-color": _COLOR,
+    "font-size": re.compile(
+        r"\d{1,3}(?:\.\d{1,3})?(?:em|rem|%|px|pt)|(?:xx?-)?(?:small|large)|medium|smaller|larger"
+    ),
+    "font-weight": re.compile(r"bold|normal|bolder|lighter|[1-9]00"),
+    "font-style": re.compile(r"italic|normal|oblique"),
+    "text-decoration": re.compile(r"(?:(?:underline|line-through|overline|none)\s*){1,3}"),
+    "text-decoration-line": re.compile(r"(?:(?:underline|line-through|overline|none)\s*){1,3}"),
+    "font-family": re.compile(r"[\w\s,'\"가-힣-]{1,200}"),
+}
+_SAFE_HREF = re.compile(r"(?:https?:|mailto:|tel:|#|/|\./|\.\./|[^:/?#]*(?:[/?#]|$))", re.I)
+
+
+def _rgb_hex(value: str) -> str:
+    m = re.fullmatch(r"rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", value.strip())
+    if not m or any(int(g) > 255 for g in m.groups()):
+        return value
+    return "#" + "".join(f"{int(g):02x}" for g in m.groups())
+
+
+def _same_value(a: str | None, b: str | None) -> bool:
+    """Two style values that mean the same (a browser re-spells #F37321 as rgb(243, 115, 33))."""
+    if a is None or b is None:
+        return a is b
+
+    def norm(v: str) -> str:
+        return re.sub(r"\s+", " ", _rgb_hex(v.strip().lower()))
+
+    return norm(a) == norm(b)
+
+
+def _declarations(style: str) -> list[tuple[str, str, int, int]]:
+    """A style attribute's declarations: (property lower-cased, value, start, end) with end after its ';'."""
+    out, depth, quote, start = [], 0, "", 0
+    for i, ch in enumerate(style + ";"):
+        if quote:
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif ch == ";" and depth == 0:
+            part = style[start:i]
+            if ":" in part:
+                prop, _, value = part.partition(":")
+                out.append((prop.strip().lower(), value.strip(), start, min(i + 1, len(style))))
+            start = i + 1
+    return out
+
+
+def clean_style(style: str, fonts: set[str] | None = None) -> dict[str, str]:
+    """The declarations of a toolbar style that may be written: known properties with plain values only."""
+    kept: dict[str, str] = {}
+    for prop, value, _, _ in _declarations(style):
+        pattern = _STYLE_VALUES.get(prop)
+        value = re.sub(r"\s*!important$", "", value)
+        if not pattern or not pattern.fullmatch(value) or re.search(r"[;<>\\]|url|expression", value, re.I):
+            continue
+        if prop == "font-family":
+            first = value.split(",")[0].strip().strip("'\"").lower()
+            if first not in {f.lower() for f in (fonts or ())}:
+                continue  # a typeface the document does not have would look different in the downloaded file
+        if prop in ("color", "background-color"):
+            value = _rgb_hex(value)
+        kept[prop] = value
+    return kept
+
+
+def safe_href(href: str) -> str | None:
+    """A link address a person may write: web, mail, phone, a place in the page, or a relative path."""
+    href = href.strip()
+    if not href or len(href) > 2000 or re.search(r"[\x00-\x20<>\"']", href) or not _SAFE_HREF.match(href):
+        return None
+    return href
+
+
+# ── attributes of a start tag ────────────────────────────────────────
+_ATTR = re.compile(r"""(\s+)([^\s"'>/=]+)(?:(\s*=\s*)("[^"]*"|'[^']*'|[^\s"'=<>`]+))?""")
+
+
+def _attr_spans(start_tag: str) -> list[tuple[str, str | None, int, int]]:
+    """(name lower-cased, raw value without quotes or None, start, end) of each attribute, the leading space included."""
+    m = re.match(r"<[^\s/>]+", start_tag)
+    pos = m.end() if m else 0
+    out = []
+    while True:
+        a = _ATTR.match(start_tag, pos)
+        if not a:
+            return out
+        value = a.group(4)
+        if value is not None and value[:1] in "'\"":
+            value = value[1:-1]
+        out.append((a.group(2).lower(), value, a.start(), a.end()))
+        pos = a.end()
+
+
+def _tag_end(start_tag: str) -> int:
+    """Where a new attribute goes: before '>' or '/>'."""
+    end = len(start_tag) - 1
+    if start_tag.endswith("/>"):
+        end -= 1
+        while end > 0 and start_tag[end - 1] in " \t\r\n":
+            end -= 1
+    return end
+
+
+def set_attr(start_tag: str, name: str, value: str | None) -> str:
+    """The start tag with attribute name set to value (escaped, in double quotes), or removed (None). The other
+    attributes stay as they were spelled."""
+    for attr, _, a, b in _attr_spans(start_tag):
+        if attr == name:
+            if value is None:
+                return start_tag[:a] + start_tag[b:]
+            return start_tag[:a] + f' {name}="{html.escape(value, quote=True)}"' + start_tag[b:]
+    if value is None:
+        return start_tag
+    at = _tag_end(start_tag)
+    return start_tag[:at] + f' {name}="{html.escape(value, quote=True)}"' + start_tag[at:]
+
+
+def set_style(start_tag: str, changes: dict[str, str | None]) -> str:
+    """The start tag with single style declarations set or removed (None); every other declaration is kept byte for
+    byte. An attribute left empty is removed."""
+    raw = None
+    for attr, value, _, _ in _attr_spans(start_tag):
+        if attr == "style":
+            raw = value or ""
+    style = html.unescape(raw) if raw is not None else ""
+    for prop, value in changes.items():
+        found = [d for d in _declarations(style) if d[0] == prop]
+        if found:
+            _, _, a, b = found[-1]
+            if value is None:
+                if not style[a:b].rstrip().endswith(";") and not style[b:].strip():
+                    a = (
+                        style.rstrip()[:a].rstrip().rstrip(";").__len__()
+                        if style[:a].rstrip().endswith(";")
+                        else a
+                    )
+                style = style[:a] + style[b:]
+            else:
+                lead = re.match(r"\s*", style[a:b]).group(0)  # type: ignore[union-attr]
+                tail = ";" if style[a:b].rstrip().endswith(";") else ""
+                style = style[:a] + f"{lead}{prop}: {value}{tail}" + style[b:]
+        elif value is not None:
+            # appended the way the attribute already ends: "a: 1; b: 2" or "a: 1; b: 2;" (so removing it again gives
+            # back exactly what was there)
+            body = style.rstrip()
+            if not body:
+                style = f"{prop}: {value}"
+            elif body.endswith(";"):
+                style = body + f" {prop}: {value};"
+            else:
+                style = body + f"; {prop}: {value}"
+    style = style.strip()
+    if style == (html.unescape(raw).strip() if raw is not None else ""):
+        return start_tag
+    return set_attr(start_tag, "style", style or None)
+
+
+def _style_text(props: dict[str, str]) -> str:
+    return "; ".join(f"{k}: {v}" for k, v in props.items())
+
+
+def clean_fragment(new: str, old: str, fonts: set[str] | None = None) -> str:
+    """The edited fragment, reduced to what a person may write by hand: formatting tags, <br>, start tags that were
+    already in the fragment (kept as spelled), and what the toolbar makes — a <span> with plain colour, size, typeface
+    and emphasis styles, and an <a> to a safe address. Everything else becomes text (its content is kept)."""
     if len(new) > FRAGMENT_MAX:
         raise DocError(f"고친 글이 너무 깁니다({FRAGMENT_MAX}자 이하).")
     # start tags already in the fragment, by name and attributes (a browser may re-quote or re-escape them):
     # written back as they were spelled in the source
-    kept = {(e[1], e[3]): e[2] for e in _Events(old).events if e[0] == "start"}
+    old_events = [e for e in _Events(old).events if e[0] == "start"]
+    kept = {(e[1], e[3]): e[2] for e in old_events}
+    # the same tags with their style or address changed by the toolbar: found by their other attributes
+    similar = {
+        (e[1], tuple(a for a in e[3] if a[0] not in ("style", "href"))): (e[2], dict(e[3]))
+        for e in old_events
+    }
     out: list[str] = []
-    open_tags: list[str] = []
+    stack: list[tuple[str, str | None]] = []  # (tag as parsed, tag written or None when dropped)
+
+    def start_tag(tag: str, attrs: tuple) -> str | None:
+        raw = kept.get((tag, attrs))
+        if raw is not None and tag not in OPAQUE:
+            return raw
+        given = dict(attrs)
+        near = similar.get((tag, tuple(a for a in attrs if a[0] not in ("style", "href"))))
+        if near and tag not in OPAQUE:
+            raw, was = near
+            if given.get("href") != was.get("href"):
+                href = safe_href(given.get("href") or "")
+                if href is None:
+                    return raw
+                raw = set_attr(raw, "href", href)
+            before = clean_style(was.get("style") or "", fonts)
+            after = clean_style(given.get("style") or "", fonts)
+            changes: dict[str, str | None] = {
+                k: v for k, v in after.items() if not _same_value(before.get(k), v)
+            }
+            changes.update({k: None for k in before if k not in after})
+            return set_style(raw, changes) if changes else raw
+        if tag == "span" and set(given) <= {"style"}:
+            props = clean_style(given.get("style") or "", fonts)
+            return f'<span style="{html.escape(_style_text(props), quote=True)}">' if props else None
+        if tag == "a" and set(given) <= {"href"}:
+            href = safe_href(given.get("href") or "")
+            return f'<a href="{html.escape(href, quote=True)}">' if href else None
+        if tag in _FORMAT and not given:
+            return f"<{_FORMAT[tag]}>"
+        return None
+
     for e in _Events(new).events:
         if e[0] == "text":
             out.append(html.escape(e[1], quote=False))
         elif e[0] == "start":
-            tag, raw = e[1], kept.get((e[1], e[3]))
-            if raw is not None and tag not in OPAQUE:
-                out.append(raw)
-                if tag not in VOID:
-                    open_tags.append(tag)
-            elif tag == "br":
+            tag = e[1]
+            if tag == "br":
                 out.append("<br>")
-            elif tag in _FORMAT:
-                out.append(f"<{_FORMAT[tag]}>")
-                open_tags.append(_FORMAT[tag])
-            elif tag in _LINE_BREAKS and out:
-                out.append("<br>")
+                continue
+            written = start_tag(tag, e[3])
+            if written is None and tag in _LINE_BREAKS:
+                if out:
+                    out.append("<br>")
+                continue
+            if written is not None:
+                out.append(written)
+            if tag not in VOID:
+                stack.append(
+                    (
+                        tag,
+                        None
+                        if written is None
+                        else (
+                            _FORMAT.get(tag, tag) if written.startswith(f"<{_FORMAT.get(tag, tag)}>") else tag
+                        ),
+                    )
+                )
         else:
-            tag = _FORMAT.get(e[1], e[1])
-            if tag in open_tags:
-                while open_tags:  # close what was opened inside it as well
-                    top = open_tags.pop()
-                    out.append(f"</{top}>")
-                    if top == tag:
+            tag = e[1]
+            if any(t == tag for t, _ in stack):
+                while stack:  # close what was opened inside it as well
+                    t, w = stack.pop()
+                    if w:
+                        out.append(f"</{w}>")
+                    if t == tag:
                         break
-    while open_tags:
-        out.append(f"</{open_tags.pop()}>")
+    while stack:
+        t, w = stack.pop()
+        if w:
+            out.append(f"</{w}>")
     text = "".join(out)
     while text.endswith("<br>") and not old.rstrip().endswith(("<br>", "<br/>", "<br />")):
         text = text[: -len("<br>")]  # a trailing line break the editor added on its own
@@ -400,6 +633,167 @@ def patch_fragment(src: str, n: int, old: str, new: str) -> str:
 
 
 # ── element operations: up, down, duplicate, delete ──────────────────
+# ── typing a block, by its element number (the frame keeps typing while its saves go out) ──
+SPLIT_TAGS = {"p", "li", "div", "blockquote", "dd", "dt", "figcaption"} | HEADINGS
+RETAG = {"p"} | HEADINGS
+ALIGN = {"left", "center", "right", "justify"}
+_FONT_FACE = re.compile(r"@font-face\s*\{[^}]*?font-family\s*:\s*([^;}]+)", re.I)
+_GOOGLE_FONTS = re.compile(r"fonts\.googleapis\.com/css2?\?([^\"'\s)>]+)", re.I)
+_FONT_FAMILY = re.compile(r"font-family\s*:\s*([^;}{<>]+)", re.I)
+_GENERIC_FONTS = {
+    "serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "emoji", "math", "fangsong", "inherit",
+    "initial", "unset", "revert", "-apple-system", "blinkmacsystemfont", "ui-sans-serif", "ui-serif", "ui-monospace",
+    "ui-rounded",
+}  # fmt: skip
+
+
+def document_fonts(src: str) -> list[str]:
+    """Typefaces the document has: the ones it brings (@font-face, Google Fonts links), then the ones its CSS names.
+    These are the ones a person may pick: the downloaded file uses them already."""
+    found: list[str] = []
+    for m in _FONT_FACE.finditer(src):
+        found.append(m.group(1).strip().strip("'\"").strip())
+    for m in _GOOGLE_FONTS.finditer(src):
+        for part in html.unescape(m.group(1)).split("&"):
+            if part.startswith("family="):
+                name = urllib.parse.unquote_plus(part[len("family=") :]).split(":")[0]
+                found.extend(n.strip() for n in name.split("|"))
+    for m in _FONT_FAMILY.finditer(src):
+        for name in m.group(1).split(","):
+            name = html.unescape(name).strip().strip("'\"").strip()
+            if name and "(" not in name and name.lower() not in _GENERIC_FONTS and not name.startswith("var"):
+                found.append(name)
+    out: list[str] = []
+    for name in found:
+        if name and len(name) <= 60 and name.lower() not in {o.lower() for o in out}:
+            out.append(name)
+    return out[:30]
+
+
+@dataclass(frozen=True)
+class Written:
+    """Where a saved block is now: its element number and fingerprint, its content as written; and how the numbers of
+    the elements after it moved (elements numbered `shift_from` and later in the version before moved by `shift`)."""
+
+    k: int
+    key: str
+    src: str
+    shift_from: int
+    shift: int
+
+
+def _text_block(src: str, nodes: list[Node], e: Element) -> Node:
+    node = nodes[e.node]
+    if node.opaque or node.tag in VOID or node.close_start is None or not _all_inline(nodes, e.node):
+        raise DocError("이 요소는 글로 고칠 수 없습니다 — 안에 글 말고 다른 덩어리가 있습니다.")
+    return node
+
+
+def _written(out: str, start: int, before: list[Element], old_end: int) -> Written:
+    after = elements(out)
+    k = next(i for i, e in enumerate(after) if e.start == start)
+    node = parse(out)[after[k].node]
+    inner = out[node.open_end : node.close_start] if node.close_start is not None else ""
+    return Written(
+        k, after[k].key, inner, sum(1 for e in before if e.start < old_end), len(after) - len(before)
+    )
+
+
+def patch_block(
+    src: str, k: int, key: str, new: str, align: str | None = None, tag: str | None = None
+) -> tuple[str, Written]:
+    """A person's typing in block k, written back: its content (cleaned as any hand edit), and with the toolbar its
+    alignment (a single declaration of its style; '' removes it) and its paragraph style (h1–h6 / p: the tag name
+    only). The source outside that block stays byte for byte."""
+    before = elements(src)
+    e = locate_element(src, k, key)
+    nodes = parse(src)
+    node = _text_block(src, nodes, e)
+    old = src[node.open_end : node.close_start]
+    cleaned = clean_fragment(new, old, set(document_fonts(src)))
+    if _canon(cleaned) == _canon(old):
+        cleaned = old
+    start_tag = src[node.start : node.open_end]
+    end_tag = src[node.close_start : node.end]  # type: ignore[index]
+    if align is not None:
+        if align and align not in ALIGN:
+            raise DocError("모르는 정렬입니다.")
+        start_tag = set_style(start_tag, {"text-align": align or None})
+    if tag and tag != node.tag:
+        if tag not in RETAG or node.tag not in RETAG:
+            raise DocError("이 덩어리의 문단 형식은 바꿀 수 없습니다(본문·제목만 서로 바꿉니다).")
+        if not end_tag:
+            raise DocError("끝 태그가 없는 덩어리는 문단 형식을 바꿀 수 없습니다.")
+        start_tag = re.sub(r"^<[^\s/>]+", "<" + tag, start_tag)
+        end_tag = f"</{tag}>"
+    out = src[: node.start] + start_tag + cleaned + end_tag + src[node.end :]  # type: ignore[index]
+    return out, _written(out, node.start, before, node.end)  # type: ignore[arg-type]
+
+
+def split_block(
+    src: str, k: int, key: str, head: str, tail: str, as_p: bool = False
+) -> tuple[str, Written, Written]:
+    """Enter in block k: its content becomes head and a new sibling right after it holds tail. The new block repeats
+    the block's start tag without its id (at the end of a heading, as_p: a plain <p>), on a line of its own with the
+    same indent when the block stands on its own line (and the file's own line break). A table cell is never split."""
+    before = elements(src)
+    e = locate_element(src, k, key)
+    nodes = parse(src)
+    node = _text_block(src, nodes, e)
+    if node.tag not in SPLIT_TAGS:
+        raise DocError("이 자리에서는 문단을 나눌 수 없습니다 — 줄 나누기(Shift+Enter)를 쓰세요.")
+    old = src[node.open_end : node.close_start]
+    fonts = set(document_fonts(src))
+    head_c, tail_c = clean_fragment(head, old, fonts), clean_fragment(tail, old, fonts)
+    if _canon(head_c) == _canon(old):
+        head_c = old
+    start_tag = src[node.start : node.open_end]
+    end_tag = src[node.close_start : node.end]  # type: ignore[index]
+    if as_p:
+        if node.tag not in HEADINGS or _canon(tail_c) not in ([], [("text", " ")], [("text", "")]):
+            raise DocError("제목 끝에서만 새 본문 문단으로 나눕니다.")
+        new_start, new_end = "<p>", "</p>"
+    else:
+        new_start, new_end = set_attr(start_tag, "id", None), end_tag
+    own = _own_line(src, node.start, node.end)  # type: ignore[arg-type]
+    sep = (_newline(src) + src[own[0] : node.start]) if own else ""
+    first = src[: node.start] + start_tag + head_c + end_tag
+    out = first + sep + new_start + tail_c + new_end + src[node.end :]  # type: ignore[index]
+    w_head = _written(out, node.start, before, node.end)  # type: ignore[arg-type]
+    w_tail = _written(out, len(first) + len(sep), before, node.end)  # type: ignore[arg-type]
+    return out, w_head, w_tail
+
+
+def join_blocks(src: str, k: int, key: str, merged: str) -> tuple[str, Written]:
+    """Backspace at the start of block k (or Delete at the end of the block before it): block k joins the text block
+    right before it — merged is that block's content as the preview shows it now, with block k's at its end — and
+    block k goes, with the blanks before it. Only between text blocks of the kinds Enter splits, with nothing but
+    blanks between them (the opposite of a split)."""
+    before = elements(src)
+    e = locate_element(src, k, key)
+    nodes = parse(src)
+    node = _text_block(src, nodes, e)
+    pool = nodes[node.parent].children if node.parent is not None else []
+    at = pool.index(e.node) if e.node in pool else -1
+    prev = nodes[pool[at - 1]] if at > 0 else None
+    if (
+        prev is None
+        or prev.close_start is None
+        or src[prev.end : node.start].strip()  # type: ignore[index]
+        or prev.tag not in SPLIT_TAGS
+        or node.tag not in SPLIT_TAGS
+    ):
+        raise DocError("앞에 이을 문단이 없습니다.")
+    if prev.opaque or not _all_inline(nodes, pool[at - 1]):
+        raise DocError("앞의 덩어리에는 글만 있는 것이 아니라 이을 수 없습니다.")
+    old = src[prev.open_end : prev.close_start] + src[node.open_end : node.close_start]
+    cleaned = clean_fragment(merged, old, set(document_fonts(src)))
+    if _canon(cleaned) == _canon(old):
+        cleaned = old
+    out = src[: prev.open_end] + cleaned + src[prev.close_start : prev.end] + src[node.end :]  # type: ignore[index]
+    return out, _written(out, prev.start, before, node.end)  # type: ignore[arg-type]
+
+
 ELEMENT_OPS = {"up": "위로 옮김", "down": "아래로 옮김", "dup": "하나 더 만듦", "del": "지움"}
 _DATA_URI = re.compile(r"data:[\w/+.-]+;base64,[A-Za-z0-9+/=\s]{40,}")
 _TAG = re.compile(r"<[^>]*>")
@@ -427,9 +821,13 @@ def line_of(src: str, index: int) -> int:
 def locate_element(src: str, k: int, key: str) -> Element:
     """Element k of the source, if it is still the very element the preview showed (same fingerprint)."""
     elems = elements(src)
-    if not 0 <= k < len(elems) or elems[k].key != key:
-        raise StaleError("그 사이 문서가 바뀌었습니다 — 화면을 새로 그린 뒤 다시 골라 주세요.")
-    return elems[k]
+    if 0 <= k < len(elems) and elems[k].key == key:
+        return elems[k]
+    # something was added or removed before it meanwhile: it is still found if exactly one element is that very element
+    same = [e for e in elems if e.key == key]
+    if len(same) == 1:
+        return same[0]
+    raise StaleError("그 사이 문서가 바뀌었습니다 — 화면을 새로 그린 뒤 다시 골라 주세요.")
 
 
 def describe_element(src: str, e: Element) -> dict:
