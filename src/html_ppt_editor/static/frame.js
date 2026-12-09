@@ -142,6 +142,8 @@
   var session = false;
   var waiting = false; // the page has a version made elsewhere that is not drawn yet (it says so)
   var pendingReopen = null; // a text to open in that version once it is drawn (the person moved to it)
+  var closing = false;
+  var aheadMark = null; // where the text handed over by the page ended: keys that reached its box late go there // the page is drawing a newer version in this one's place: a text clicked now opens in that one
   function busy() {
     return !!(inflight || queue.length);
   }
@@ -255,6 +257,32 @@
   function asSource(el) {
     // a text piece of this version shows what scripts made of it: put the source as written in its place
     if (!known.has(el) && !el.hasAttribute("data-hpe-y")) el.innerHTML = FR[+el.getAttribute("data-hpe-t")];
+  }
+  function caretChars(el) {
+    // the caret as a count of letters from the start of el (null when the caret is not in el)
+    var sel = getSelection();
+    if (!sel.rangeCount || !el.contains(sel.getRangeAt(0).startContainer)) return null;
+    var r = document.createRange();
+    r.selectNodeContents(el);
+    r.setEnd(sel.getRangeAt(0).startContainer, sel.getRangeAt(0).startOffset);
+    return r.toString().length;
+  }
+  function caretTo(el, chars) {
+    var walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    var node, left = chars, last = null;
+    while ((node = walk.nextNode())) {
+      last = node;
+      if (left <= node.data.length) break;
+      left -= node.data.length;
+    }
+    var r = document.createRange();
+    if (node) r.setStart(node, left);
+    else if (last) r.setStart(last, last.data.length);
+    else r.setStart(el, el.childNodes.length);
+    r.collapse(true);
+    var sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
   }
   function openText(el, x, y, where, asIs, noFocus) {
     var kn = known.get(el);
@@ -621,7 +649,7 @@
       ev.preventDefault();
       ev.stopPropagation();
       var block = t.tagName === "IMG" ? null : textBlock(t);
-      if (block && waiting && !(editing && editing.el === block)) {
+      if (block && (waiting || closing) && !(editing && editing.el === block)) {
         var r = block.getBoundingClientRect();
         reopenLater(block, { dx: ev.clientX - r.left, dy: ev.clientY - r.top });
         return;
@@ -990,7 +1018,24 @@
           session = true;
           tellDirty();
         }
+        aheadMark = caretChars(editing.el); // (a count of letters: keys typed after it only add letters behind it)
       }
+      say("focused", {});
+    } else if (m.kind === "type") {
+      // keys that reached the page's box while the focus was being handed over: put where the handed-over text ended,
+      // in front of anything typed here since, and the caret goes back where the person has it
+      if (editing && typeof m.text === "string" && m.text) {
+        var late = m.text.slice(0, 2000);
+        var cur = caretChars(editing.el);
+        if (aheadMark != null && cur != null) caretTo(editing.el, aheadMark);
+        document.execCommand("insertText", false, late);
+        if (aheadMark != null && cur != null) caretTo(editing.el, cur >= aheadMark ? cur + late.length : cur);
+        session = true;
+        tellDirty();
+      }
+      aheadMark = null;
+    } else if (m.kind === "closing") {
+      closing = true;
     } else if (m.kind === "waiting") {
       waiting = !!m.on;
     } else if (m.kind === "written") {
@@ -1004,6 +1049,7 @@
         // person typed on the page while this was being drawn
         var first = el.matches("[data-hpe-t]") ? el : el.querySelector("[data-hpe-t]");
         var px = null, py = null;
+        if (first && m.at) first.scrollIntoView({ block: "nearest", inline: "nearest" }); // (the place must be on screen)
         if (first && m.at && m.at.dx != null) {
           var box = first.getBoundingClientRect();
           px = box.left + m.at.dx;
@@ -1011,7 +1057,9 @@
         }
         // opened without taking the focus: the page gives it (with what was typed meanwhile) only if the person has
         // not gone on to something else on the page (the chat box…) — it decides when it hears this
-        if (first && !editing && openText(first, px, py, (m.at && m.at.where) || "start", false, true)) {
+        // (where a click place cannot be used, the caret goes to the end: words are added, not put in front)
+        var where = (m.at && m.at.where) || (m.at ? "end" : "start");
+        if (first && !editing && openText(first, px, py, where, false, true)) {
           el = first;
           say("opened", {});
         }

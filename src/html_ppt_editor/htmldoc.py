@@ -1700,33 +1700,90 @@ def _line_starts(text: str) -> list[int]:
     return starts
 
 
-def map_position(old: str, new: str, pos: int) -> int | None:
-    """Where a position of the old version is in the new one: lines are matched first, and inside a run of changed
-    lines letters are. None when that place was removed or rewritten."""
+def _common_prefix(a: str, b: str) -> int:
+    lo, hi = 0, min(len(a), len(b))
+    while lo < hi:  # (compared in large slices: fast on long documents)
+        mid = (lo + hi + 1) // 2
+        if a[:mid] == b[:mid]:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+
+def _common_suffix(a: str, b: str, limit: int) -> int:
+    lo, hi = 0, min(len(a), len(b)) - limit
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if a[len(a) - mid :] == b[len(b) - mid :]:
+            lo = mid
+        else:
+            hi = mid - 1
+    return max(lo, 0)
+
+
+_TOKEN = re.compile(r"<[^<]*|[^<]+")
+MAP_CHARS = 8000  # a changed middle this small is matched letter by letter at once
+
+
+def _units(text: str, level: str) -> list[tuple[int, str]]:
+    if level == "line":
+        return [(m.start(), m.group(0)) for m in re.finditer(r"[^\n]*\n|[^\n]+$", text)]
+    return [(m.start(), m.group(0)) for m in _TOKEN.finditer(text)]
+
+
+def _map_run(a: str, b: str, off: int, level: str) -> int | None:
+    """off in a → the same place in b. Small runs letter by letter; larger ones by lines, then tags (the most common
+    lines and tags, like </li>, are set aside by the matcher so this stays quick), then letters inside the changed part."""
     import difflib
 
-    a, b = old.splitlines(keepends=True), new.splitlines(keepends=True)
-    sa, sb = _line_starts(old), _line_starts(new)
-    line = old.count("\n", 0, pos)
-    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
-        if not i1 <= line < i2:
+    if len(a) <= MAP_CHARS and len(b) <= MAP_CHARS:
+        for t, x1, x2, y1, _y2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+            if x1 <= off < x2:
+                return y1 + off - x1 if t == "equal" else None
+        return None
+    ua, ub = _units(a, level), _units(b, level)
+    if level == "line" and len(ua) <= 1 and len(ub) <= 1:
+        return _map_run(a, b, off, "tag")  # one long line: tag by tag
+    at = next((i for i, (start, unit) in enumerate(ua) if start <= off < start + len(unit)), None)
+    if at is None:
+        return None
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(
+        None, [u for _, u in ua], [u for _, u in ub]
+    ).get_opcodes():
+        if not i1 <= at < i2:
             continue
         if op == "equal":
-            return sb[j1 + line - i1] + pos - sa[line]
-        if op == "delete":
+            return ub[j1 + at - i1][0] + off - ua[at][0]
+        if op == "delete" or j1 == j2:
             return None
-        old_run = old[sa[i1] : sa[i2] if i2 < len(sa) else len(old)]
-        new_run = new[sb[j1] : sb[j2] if j2 < len(sb) else len(new)]
-        if len(old_run) > MAP_BLOCK_MAX or len(new_run) > MAP_BLOCK_MAX:
+        a_run = a[ua[i1][0] : ua[i2 - 1][0] + len(ua[i2 - 1][1])]
+        b_run = b[ub[j1][0] : ub[j2 - 1][0] + len(ub[j2 - 1][1])]
+        if level == "tag" and (len(a_run) > MAP_BLOCK_MAX or len(b_run) > MAP_BLOCK_MAX):
             return None
-        off = pos - sa[i1]
-        for t, x1, x2, y1, _y2 in difflib.SequenceMatcher(
-            None, old_run, new_run, autojunk=False
-        ).get_opcodes():
-            if x1 <= off < x2:
-                return sb[j1] + y1 + off - x1 if t == "equal" else None
-        return None
+        r = _map_run(a_run, b_run, off - ua[i1][0], "tag")
+        return None if r is None else ub[j1][0] + r
     return None
+
+
+def map_position(old: str, new: str, pos: int) -> int | None:
+    """Where a position of the old version is in the new one, or None when that place was removed or rewritten. The
+    common beginning and end are set aside first, cut at tag edges (so a removed element is not mistaken for the like
+    one next to it), and only the changed middle is matched."""
+    p = _common_prefix(old, new)
+    p = old.rfind("<", 0, p + 1) if p < len(old) and p < len(new) else p
+    p = max(p, 0)
+    s = _common_suffix(old, new, p)
+    edge = len(old) - s
+    if s and edge < len(old) and old[edge] != "<":
+        nxt = old.find("<", edge)
+        s = len(old) - nxt if nxt >= 0 else 0
+    if pos < p:
+        return pos
+    if pos >= len(old) - s:
+        return pos + len(new) - len(old)
+    r = _map_run(old[p : len(old) - s], new[p : len(new) - s], pos - p, "line")
+    return None if r is None else p + r
 
 
 def map_element(old: str, new: str, k: int, key: str) -> tuple[int, str] | None:

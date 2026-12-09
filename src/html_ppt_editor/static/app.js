@@ -21,6 +21,10 @@
   var reselectType = false; // ... and open it for typing (a new paragraph, the first cell of a new table)
   var reselectAt = null; // ... at this place in it (where the person clicked), and by number if it changed meanwhile
   var reopening = false; // the preview asked to draw the waiting version and open a text in it: the page finds it first
+  var reopenSeq = 0; // the last text the person clicked wins over an earlier one still being looked for
+  var redrawing = false; // a newer version is being drawn in the preview's place
+  var lostAhead = false; // a clicked text was not found: what is typed until the new version is drawn is shown
+  var aheadSent = null; // what the box held when the preview was asked to take the focus
   var waitingSent = false; // the preview has been told a version from elsewhere is waiting
   var lastN = 0;
   var live = null; // Claude's reply as it arrives
@@ -256,6 +260,8 @@
     label.classList.add("bump");
   }
   function redraw(again) {
+    toFrame({ kind: "closing" }); // a text clicked in the old preview now opens in the new one
+    redrawing = true;
     // the preview always loads the server's current version; draw it, and let the frame's ready message confirm
     frameV = latestV;
     setLabel(latestV, true);
@@ -281,6 +287,13 @@
     if (!m || m.hpe !== 1) return;
     if (m.kind === "ready") {
       frameDrawnV = m.v;
+      redrawing = false;
+      if (lostAhead) {
+        lostAhead = false;
+        var late = takeTypeAhead();
+        stopTypeAhead();
+        if (late.trim()) flash("새 판을 그리는 동안 친 글(넣을 곳이 없어 넣지 않았습니다): «" + late.trim() + "»");
+      }
       frame.setAttribute("data-ready", String(m.v)); // (the preview's bridge is listening: for the browser checks)
       if (typeof m.v === "number" && m.v !== frameV) {
         frameV = m.v; // what is really on screen
@@ -327,12 +340,22 @@
     } else if (m.kind === "opened") {
       // a text opened for typing (after 삽입, or moving to another text while a version waited): it gets the focus and
       // what was typed meanwhile — unless the person has gone on to something else on the page
+      // the box keeps the focus until the preview takes it (no moment where keys go nowhere); what reached the box
+      // after this is sent once the preview says it has the focus
       var at = document.activeElement;
-      if (!at || at === document.body || at === frame || at === aheadBox) toFrame({ kind: "focus", text: takeTypeAhead() });
+      if (!at || at === document.body || at === frame || at === aheadBox) {
+        aheadSent = typeAhead && Date.now() <= typeAhead.until ? aheadBox.value : "";
+        toFrame({ kind: "focus", text: aheadSent });
+      } else stopTypeAhead();
+    } else if (m.kind === "focused") {
+      var rest = aheadSent != null ? aheadBox.value.slice(aheadSent.length) : "";
+      if (rest) toFrame({ kind: "type", text: rest });
+      aheadSent = null;
       stopTypeAhead();
     } else if (m.kind === "reopen-start") {
       reopening = true; // the waiting version is drawn once the text is found in it
-      startTypeAhead(); // what the person types from now on is kept until the text opens
+      if (!typeAhead) startTypeAhead(); // what the person types from now on is kept until the text opens
+      else aheadBox.focus({ preventScroll: true }); // (a second click: what was typed after the first goes on too)
     } else if (m.kind === "reopen") {
       // the person moved to another text while a version from elsewhere waited: find that text in the newest version
       // (by where it went, not by its old number), then draw it and open the text there
@@ -453,6 +476,10 @@
   }
 
   function reopen(m) {
+    var my = ++reopenSeq; // a later click wins: an answer for an earlier one is dropped
+    reselect = reselectKey = reselectAt = null;
+    reselectType = false;
+    reopening = true;
     var ok = typeof m.k === "number" && typeof m.key === "string" && typeof m.v === "number";
     var ask = ok
       ? fetch(base + "/locate?v=" + m.v + "&k=" + m.k + "&key=" + encodeURIComponent(m.key)).then(function (r) { return r.json(); })
@@ -460,21 +487,27 @@
     ask
       .catch(function () { return { found: false }; })
       .then(function (d) {
+        if (my !== reopenSeq) return;
         reopening = false;
-        if (d.found) {
+        if (!d.found) {
+          var typed = takeTypeAhead();
+          flash("누른 글은 그 사이 다른 곳(Claude·다른 탭)에서 지워졌거나 바뀌어 새 판에서 찾지 못했습니다 — 새 판에서 다시 눌러 주세요." + (typed.trim() ? " 그동안 친 글: «" + typed.trim() + "»" : ""));
+          lostAhead = true; // what is typed until the new version is drawn is shown then
+          aheadBox.focus({ preventScroll: true });
+          if (frameDrawnV !== latestV && !redrawing) redraw(false);
+          else if (!redrawing) { lostAhead = false; stopTypeAhead(); }
+          return;
+        }
+        if (frameDrawnV !== latestV || redrawing) {
+          // drawn first (or being drawn now): the ready message opens it
           reselect = d.k;
           reselectKey = d.key;
           reselectAt = m.at && typeof m.at === "object" ? m.at : null;
           reselectType = true;
-        } else {
-          var typed = takeTypeAhead();
-          stopTypeAhead();
-          flash("누른 글은 그 사이 다른 곳(Claude·다른 탭)에서 지워졌거나 바뀌어 새 판에서 찾지 못했습니다 — 새 판에서 다시 눌러 주세요." + (typed.trim() ? " 그동안 친 글: «" + typed.trim() + "»" : ""));
+          if (!redrawing) redraw(false);
+          return;
         }
-        if (latestV !== frameV) return redraw(false);
-        if (d.found) toFrame({ kind: "select", k: d.k, key: d.key, reveal: true, type: true, at: reselectAt });
-        reselect = reselectKey = reselectAt = null;
-        reselectType = false;
+        toFrame({ kind: "select", k: d.k, key: d.key, reveal: true, type: true, at: m.at && typeof m.at === "object" ? m.at : null });
       });
   }
   // a version made elsewhere waits while the person types: say so above the preview
@@ -602,6 +635,7 @@
   var sourceV = null;
   var sourceDirty = false;
   var NOTE = sourceNote.textContent;
+  var sourceDone = null; // "적용했습니다 — 판 N": kept over the reloads that follow, until the person edits again
   function showTab(name) {
     if (name === tab) return;
     flush().then(function () {
@@ -650,7 +684,7 @@
       sourceV = d.v;
       sourceDirty = false;
       sourceText.value = d.text;
-      sourceNote.textContent = NOTE;
+      sourceNote.textContent = sourceDone || NOTE;
       numberLines();
       if (d.lines) selectLines(d.lines[0], d.lines[1]);
     });
@@ -669,6 +703,7 @@
   }
   sourceText.addEventListener("input", function () {
     sourceDirty = true;
+    sourceDone = null;
     numberLines();
   });
   sourceText.addEventListener("scroll", function () { sourceLines.scrollTop = sourceText.scrollTop; });
@@ -696,6 +731,7 @@
         sourceDirty = false;
         if (typeof d.v === "number") mine[d.v] = true;
         var done = d.changed ? "적용했습니다 — 판 " + d.v + "." : "바뀐 곳이 없습니다.";
+        sourceDone = done;
         sourceNote.textContent = done;
         if (d.changed && tab === "html") return loadSource().then(function () { sourceNote.textContent = done; return true; });
         return true;

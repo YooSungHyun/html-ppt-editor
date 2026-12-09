@@ -1653,6 +1653,46 @@ def main() -> int:
                 "(D 탭)" in source(doc_r2),
             )
 
+            # V2i: a correction click while the first lookup is still on its way (slow answers): the last click wins
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(1500)
+            frame.locator("#b h2").click()
+            page.keyboard.press("End")
+            page.keyboard.type("?")
+            now = source(doc_r2)
+            kx, ex = next(
+                (k, e)
+                for k, e in enumerate(hd.elements(now))
+                if e.tag == "h2" and "첫 장" in now[e.start : e.end]
+            )
+            page.evaluate(
+                "async ([doc, k, key]) => fetch(`/docs/${doc}/block`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({k, key, new: '첫 장 (E 탭)'})})",
+                [doc_r2, kx, ex.key],
+            )
+            page.wait_for_timeout(600)
+
+            def slower(route):
+                time.sleep(0.3)
+                route.continue_()
+
+            page.route("**/locate*", slower)
+            frame.locator("#a p", has_text="첫 본문").click()  # the wrong one…
+            page.wait_for_timeout(150)
+            frame.locator("#b p", has_text="둘째 본문").click()  # …corrected
+            page.wait_for_timeout(100)
+            page.keyboard.type(" 정정")
+            frame = page.locator("iframe[data-frame]").content_frame
+            expect(frame.locator("#b p.hpe-editing", has_text="둘째 본문")).to_be_visible(timeout=10000)
+            page.wait_for_timeout(300)
+            page.click('[data-cmd="save"]')
+            got = wait_source(doc_r2, lambda t: "정정" in t, "V2i")
+            page.unroute("**/locate*", slower)
+            check(
+                "V2i: a correction click while the first lookup is on its way: the words go to the text clicked last",
+                "<p>둘째 본문 정정</p>" in got and "<p>첫 본문 하나</p>" in got and got.count("정정") == 1,
+                got[got.find("<section") :][:300],
+            )
+
             # two formats in a row on the same words (back on the slides document)
             page.goto(base + f"/docs/{doc_w}")
             expect(page.locator("iframe[data-frame][data-ready]")).to_be_attached(timeout=15000)

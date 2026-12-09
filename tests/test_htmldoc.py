@@ -898,3 +898,23 @@ def test_a_removed_element_is_never_taken_for_its_neighbour():
     assert htmldoc.map_element(twins, one, ka, elems[ka].key) is None
     kb2, _ = htmldoc.map_element(twins, one, kb, elems[kb].key)
     assert ">B<" in one[htmldoc.elements(one)[kb2].start : htmldoc.elements(one)[kb2].end]
+
+
+def test_finding_an_element_in_a_document_written_on_one_line_is_quick():
+    import time
+
+    items = "".join(f'<li class="i">항목 {n}</li>' for n in range(3000))
+    old = f"<body><ul>{items}</ul><p>끝</p></body>"  # ~90K characters, one line
+    new = old.replace('<li class="i">항목 5</li>', '<li class="i">항목 5 (고침)</li>').replace(
+        "<p>끝</p>", "<p>끝!</p>"
+    )
+    elems = htmldoc.elements(old)
+    k = next(k for k, e in enumerate(elems) if old[e.start : e.end] == '<li class="i">항목 2500</li>')
+    t = time.time()
+    k2, _ = htmldoc.map_element(old, new, k, elems[k].key)
+    assert time.time() - t < 2
+    ne = htmldoc.elements(new)[k2]
+    assert new[ne.start : ne.end] == '<li class="i">항목 2500</li>'
+    k5 = next(k for k, e in enumerate(elems) if old[e.start : e.end] == '<li class="i">항목 5</li>')
+    k5b, _ = htmldoc.map_element(old, new, k5, elems[k5].key)
+    assert "항목 5 (고침)" in new[htmldoc.elements(new)[k5b].start : htmldoc.elements(new)[k5b].end]
