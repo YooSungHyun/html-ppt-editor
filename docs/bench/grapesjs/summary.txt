@@ -1,0 +1,41 @@
+GrapesJS 0.23.9 왕복(고치지 않고 불러와 내보내기) 요약 - 2026-12-09, headless Chromium(playwright 1.62.0)
+다시 돌리기: uv run python docs/bench/grapesjs/run_grapesjs.py
+불러오기: 문서대로 projectData.pages[0].component = HTML 문자열 (Storage.md "Skip initial load")
+변형: default = 옵션 없음 / preserve = parser.optionsHtml{allowScripts, allowUnsafeAttr, allowUnsafeAttrValue,
+      detectDocument, keepEmptyTextNodes} 모두 true / preserve_postcss = preserve + 공식 grapesjs-parser-postcss 1.0.3
+숫자 출처: out/summary.json, 렌더 비교: out/*.rebuilt.html(= getHtml 의 </head> 앞에 <style>getCss</style>)
+
+tests/fixtures/cardnews.html (13,224 B)        default            preserve           preserve_postcss
+  바이트 같음                                    아니오              아니오              아니오
+  getHtml / getCss 바이트                        7,590 / 5,864      8,307 / 5,864      8,307 / 4,968
+  doctype, <html lang>, <head>                   없음(meta·title 이 body 안으로)  있음(<!DOCTYPE html> 대문자)  있음
+  <script> 1개                                   지워짐              본문 그대로          본문 그대로
+  data: 그림(getHtml)·서체(getCss)               같은 바이트          같은 바이트          같은 바이트
+  [^1] 표시                                      남음                남음                남음
+  속성 순서 바뀐 요소(42~46개 중)                 5 (class 가 맨 뒤)  5                   5
+  style 속성                                     <span style=..> -> <span id="i…"> + #i…{} 규칙(id 는 열 때마다 새로)
+  빈 요소                                        <br> -> <br/>, <img ..> -> <img ../>, <meta> -> <meta/>
+  공백뿐인 글 노드 39개                           0 (전부 한 줄)       37                  37
+  보이는 글(공백 무시)                            같음                같음                같음
+  CSS                                            CSSOM 으로 다시 씀(약식 풀어씀, 색 rgb(), @font-face 맨 뒤)   같음   적은 대로에 가까움
+  CSS 앞에 붙음                                  * { box-sizing: border-box; } body {margin: 0;}  (세 변형 모두)
+  렌더: .cover 배경(원본 주황 rgb(243,115,33))     흰색(제목 안 보임)   흰색                주황
+  렌더: .fig i 막대 배경(원본 주황)                막대 없음(스크립트 지워짐)  투명          주황
+  렌더: p box-sizing(원본 content-box)            border-box          border-box          border-box
+  편집기 화면 안에서 스크립트                      안 돎               돎(막대 3, sup 1) - 그래도 내보내기는 원본 [^1]
+
+probe-extra.html (972 B, 이 조사에서 지어낸 확인용)  default            preserve(postcss 도 같음)
+  <head> 안 주석 / <body> 안 주석                 사라짐 / 남음        남음 / 남음
+  <script type=module>, <script type=application/json>  둘 다 지워짐  둘 다 그대로
+  onclick, href="javascript:.."                  둘 다 지워짐         남음
+  <my-widget size data-a>(알 수 없는 태그)         남음                남음
+  <html data-theme>                              사라짐              남음
+  &nbsp;                                         U+00A0 글자로        같음
+  <table><tr>                                    <tbody> 끼워 넣음    같음
+  <circle .../>(SVG)                             <circle ...></circle>  같음
+  <pre> 안 공백                                   그대로              그대로
+
+덧붙인 편집 확인(preserve, 고치지 않는 왕복과 별개, out/edit-probe.json):
+  2번째 카드의 첫 <li> 를 두 번 누름 -> 고른 것은 <section> 전체(type "text": ul 이 textTags 라 카드 통째가 글 한 덩어리)
+  끝에 "!" 를 침 -> 다음 요소를 고른 뒤 내보낸 <li>: <b>12만 명</b>이 다녀갔습니다<sup><a href="#ref1">1</a>!</sup>
+  = 덱 스크립트가 화면에 만든 <sup> 가 원본으로 굳고 [^1] 이 사라짐. 그 <section> 의 첫 줄바꿈도 사라짐, 고른 li·h2 에 자동 id.

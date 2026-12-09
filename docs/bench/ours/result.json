@@ -1,0 +1,68 @@
+[
+ {
+  "case": "noedit",
+  "identical": true
+ },
+ {
+  "case": "noedit-crlf",
+  "identical": true
+ },
+ {
+  "case": "noedit-bom",
+  "identical": true
+ },
+ {
+  "case": "noedit-euckr",
+  "identical": true
+ },
+ {
+  "case": "text-edit",
+  "outside_identical": true
+ },
+ {
+  "case": "text-edit-crlf",
+  "outside_identical": true
+ },
+ {
+  "case": "bold",
+  "outside_identical": true
+ },
+ {
+  "case": "bold-undo",
+  "identical": true
+ },
+ {
+  "case": "delete",
+  "outside_identical": true
+ },
+ {
+  "case": "move-up",
+  "same_bytes_reordered": true
+ },
+ {
+  "case": "style-size",
+  "outside_identical": true,
+  "taken_off_identical": true
+ },
+ {
+  "case": "source-toggle",
+  "identical": true
+ },
+ {
+  "case": "source-toggle-crlf",
+  "identical": true
+ },
+ {
+  "case": "source-toggle-bom",
+  "identical": true
+ },
+ {
+  "case": "source-toggle-euckr",
+  "identical": true
+ },
+ {
+  "case": "split-join-crlf",
+  "split_stays_crlf": true,
+  "identical": true
+ }
+]

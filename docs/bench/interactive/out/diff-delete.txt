@@ -1,0 +1,7 @@
+--- input
++++ export
+@@ -41,3 +41,3 @@
+     <div class="fig" id="trend" aria-label="7월 8만, 8월 10만, 9월 12만"></div>
+-    <p class="ref">자료: 지어낸 통계</p>
++    
+   </section>

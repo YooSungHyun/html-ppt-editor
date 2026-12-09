@@ -1,0 +1,6 @@
+--- input
++++ export
+@@ -1,2 +1,2 @@
+-﻿<!doctype html>
++<!doctype html>
+ <html lang="ko">

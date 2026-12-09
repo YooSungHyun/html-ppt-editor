@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<!-- head comment: 원본 주석 -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>12호 — 가을 소식 카드뉴스</title>
+<style>
+@font-face{font-family:"SampleFont";src:url(data:font/woff2;base64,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) format("woff2")}
+:root{--accent:#F37321;--ink:#1b1b1f}
+body{margin:0;background:#eee;font-family:"SampleFont",system-ui,sans-serif;color:var(--ink)}
+.deck{display:grid;grid-template-columns:repeat(auto-fill,360px);gap:16px;padding:16px;justify-content:center}
+.card{width:360px;aspect-ratio:30/37;background:#fff;border-radius:12px;padding:24px;box-sizing:border-box;overflow:hidden;position:relative}
+.cover{background:var(--accent);color:#fff}
+.kicker{font-size:13px;color:#666}.kicker b{color:var(--accent)}
+h1{font-size:30px;line-height:1.25}h2{font-size:22px;line-height:1.3;margin:6px 0 12px}
+.fig{height:120px;display:flex;align-items:flex-end;gap:8px}.fig i{flex:1;background:var(--accent)}
+.ref{font-size:11px;color:#888}
+</style>
+</head>
+<body>
+<!-- body comment -->
+<div class="deck" id="deck">
+
+  <section class="card cover">
+    <img class="logo" src="data:image/png;base64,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" alt="로고" width="48" height="48">
+    <h1>가을 소식<br>한눈에 보기</h1>
+    <p class="date">2026.10.01 · 12호</p>
+    <my-badge data-k="v" lang="en">custom</my-badge>
+    <a title="t" href="#refs" class="more" data-n="1">근거 보기</a>
+  </section>
+
+  <section class="card" data-text="80">
+    <div class="kicker"><b>01</b> 방문객</div>
+    <h2>지난달 방문객은<br>12만 명이었습니다</h2>
+    <ul>
+      <li><b>12만 명</b>이 다녀갔습니다[^1]</li>
+      <li>주말 방문이 <span style="color:#F37321">62%</span>였습니다</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <div class="kicker"><b>02</b> 월별 추이</div>
+    <h2>석 달 연속<br>늘었습니다</h2>
+    <div class="fig" id="trend" aria-label="7월 8만, 8월 10만, 9월 12만"></div>
+    <p class="ref">자료: 지어낸 통계</p>
+  </section>
+
+  <section class="card">
+    <div class="kicker"><b>03</b> 다음 계획</div>
+    <h2>11월에는<br>야간 개장을 합니다</h2>
+    <p>매주 금요일 <i>저녁 9시</i>까지 엽니다.</p>
+    <img class="photo" src="img/night.jpg" alt="야간 개장 사진">
+  </section>
+
+  <section class="card end">
+    <h2>읽어 주셔서<br>고맙습니다</h2>
+    <p>다음 호는 11월 1일에 나옵니다.</p>
+  </section>
+
+</div>
+<details class="refs"><summary>근거</summary><ol><li>방문객 집계(지어낸 자료)</li></ol></details>
+<script>
+// draws the bar chart into the empty figure, and turns [^n] markers into links (the DOM then differs from the source)
+(function () {
+  var data = [8, 10, 12];
+  var fig = document.getElementById("trend");
+  data.forEach(function (v) { var bar = document.createElement("i"); bar.style.height = (v * 8) + "px"; fig.appendChild(bar); });
+  document.querySelectorAll("li").forEach(function (li) {
+    li.innerHTML = li.innerHTML.replace(/\[\^(\d+)\]/g, '<sup><a href="#ref$1">$1</a></sup>');
+  });
+})();
+</script>
+</body>
+</html>

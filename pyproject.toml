@@ -26,6 +26,7 @@ packages = ["src/html_ppt_editor"]
 [tool.ruff]
 line-length = 110
 target-version = "py312"
+extend-exclude = ["docs/bench"]  # measurement scripts, kept as they were run (docs/bench/README.md)
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

@@ -1,0 +1,7 @@
+--- input
++++ export
+@@ -24,3 +24,3 @@
+     <img class="logo" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAAR3klEQVR42i2ZB1KiWxSEWQQ55yw5sxNEZACJiiSVYAYVdLm9gddNvaqpKcsh3P+E7q/vGDB1YWlBq4R2Am8WbH1o2vCQQiuA6zIeLHh…(+6059 chars)
+-    <h1>가을 소식<br>한눈에 보기</h1>
++    <h1 style="font-size: 40px;">가을 소식<br>한눈에 보기</h1>
+     <p class="date">2026.10.01 · 12호</p>

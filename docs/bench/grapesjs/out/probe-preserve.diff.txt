@@ -1,0 +1,36 @@
+--- original
++++ getHtml
+@@ -1,13 +1,10 @@
+-<!DOCTYPE html>
+-<html lang="ko" data-theme="light">
+-<head>
+-<meta charset="utf-8">
++<!DOCTYPE html><html lang="ko" data-theme="light"><head>
++<meta charset="utf-8"/>
+ <title>probe — 덧붙인 확인용(지어낸 파일)</title>
+ <!-- head comment: keep me -->
+-<link rel="stylesheet" href="https://cdn.example.com/x.css">
+-</head>
+-<body>
++<link rel="stylesheet" href="https://cdn.example.com/x.css"/>
++</head><body>
+ <!-- body comment: keep me too -->
+-<main data-z="1" class="wrap" id="main" style="color:#333;padding:4px">
+-  <p data-b="2" title="t" class="lead">첫 줄&nbsp;띄어쓰기 &amp; 기호 &lt;태그&gt;</p>
++<main data-z="1" id="main" class="wrap">
++  <p data-b="2" title="t" class="lead">첫 줄 띄어쓰기 &amp; 기호 &lt;태그&gt;</p>
+   <my-widget size="3" data-a="x">알 수 없는 태그</my-widget>
+@@ -17,4 +14,4 @@
+     줄들   </pre>
+-  <svg width="20" height="20" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="red"/></svg>
+-  <table><tr><td>a</td><td>b</td></tr></table>
++  <svg width="20" height="20" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="red"></circle></svg>
++  <table><tbody><tr><td>a</td><td>b</td></tr></tbody></table>
+ </main>
+@@ -22,3 +19,4 @@
+ <script type="application/json" id="data">{"k": 1}</script>
+-</body>
+-</html>
++
++
++</body></html>

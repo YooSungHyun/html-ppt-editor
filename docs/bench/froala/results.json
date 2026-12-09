@@ -1,0 +1,1970 @@
+{
+ "froala_version": "5.6.1",
+ "fixture": "tests/fixtures/cardnews.html",
+ "runs": {
+  "default--cardnews": {
+   "options": {},
+   "init_ms": 1610,
+   "iframe": false,
+   "script_ran_after_set": {
+    "li_sup": 0,
+    "trend_bars": 0,
+    "scripts": 0
+   },
+   "script_ran_after_codeview": {
+    "li_sup": 0,
+    "trend_bars": 0,
+    "scripts": 0
+   },
+   "html.get": {
+    "bytes_orig": 13224,
+    "bytes_out": 7567,
+    "identical": false,
+    "doctype": false,
+    "html_lang_ko": false,
+    "head_present": false,
+    "head_identical": false,
+    "meta_count": [
+     2,
+     0
+    ],
+    "title": null,
+    "script_blocks": [
+     1,
+     0
+    ],
+    "script_bodies_identical": false,
+    "style_blocks": [
+     1,
+     0
+    ],
+    "style_bodies_identical": false,
+    "comments": [
+     0,
+     0
+    ],
+    "data_uris": [
+     2,
+     1
+    ],
+    "data_uris_identical": false,
+    "markers_[^1]": [
+     1,
+     1
+    ],
+    "sup_links": [
+     1,
+     0
+    ],
+    "froala_traces": {
+     "fr-": 4,
+     "data-fr": 0,
+     "contenteditable": 0,
+     "Froala": 0,
+     "froala": 0
+    },
+    "my_badge": [
+     0,
+     0
+    ],
+    "text_identical_ws_collapsed": false,
+    "tags": [
+     47,
+     41
+    ],
+    "tag_seq_ratio": 0.773,
+    "attrs": {
+     "order_changed": 0,
+     "value_changed": 3,
+     "dropped": 0,
+     "added": 0,
+     "examples": [
+      {
+       "tag": "img",
+       "orig_attrs": [
+        "class",
+        "src",
+        "alt",
+        "width",
+        "height"
+       ],
+       "out_attrs": [
+        "class",
+        "src",
+        "alt",
+        "width",
+        "height"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "class": [
+         "logo",
+         "logo fr-fic fr-dii"
+        ]
+       }
+      },
+      {
+       "tag": "span",
+       "orig_attrs": [
+        "style"
+       ],
+       "out_attrs": [
+        "style"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "style": [
+         "color:#F37321",
+         "color:#F37321;"
+        ]
+       }
+      },
+      {
+       "tag": "img",
+       "orig_attrs": [
+        "class",
+        "src",
+        "alt"
+       ],
+       "out_attrs": [
+        "class",
+        "src",
+        "alt"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "class": [
+         "photo",
+         "photo fr-fic fr-dii"
+        ]
+       }
+      }
+     ]
+    },
+    "whitespace_identical_after_collapse": false,
+    "lines": [
+     72,
+     1
+    ]
+   },
+   "html.get(true) == html.get()": true,
+   "codeView.get": {
+    "bytes_orig": 13224,
+    "bytes_out": 7690,
+    "identical": false,
+    "doctype": false,
+    "html_lang_ko": false,
+    "head_present": false,
+    "head_identical": false,
+    "meta_count": [
+     2,
+     0
+    ],
+    "title": null,
+    "script_blocks": [
+     1,
+     0
+    ],
+    "script_bodies_identical": false,
+    "style_blocks": [
+     1,
+     0
+    ],
+    "style_bodies_identical": false,
+    "comments": [
+     0,
+     0
+    ],
+    "data_uris": [
+     2,
+     1
+    ],
+    "data_uris_identical": false,
+    "markers_[^1]": [
+     1,
+     1
+    ],
+    "sup_links": [
+     1,
+     0
+    ],
+    "froala_traces": {
+     "fr-": 4,
+     "data-fr": 0,
+     "contenteditable": 0,
+     "Froala": 0,
+     "froala": 0
+    },
+    "my_badge": [
+     0,
+     0
+    ],
+    "text_identical_ws_collapsed": false,
+    "tags": [
+     47,
+     41
+    ],
+    "tag_seq_ratio": 0.773,
+    "attrs": {
+     "order_changed": 0,
+     "value_changed": 3,
+     "dropped": 0,
+     "added": 0,
+     "examples": [
+      {
+       "tag": "img",
+       "orig_attrs": [
+        "class",
+        "src",
+        "alt",
+        "width",
+        "height"
+       ],
+       "out_attrs": [
+        "class",
+        "src",
+        "alt",
+        "width",
+        "height"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "class": [
+         "logo",
+         "logo fr-fic fr-dii"
+        ]
+       }
+      },
+      {
+       "tag": "span",
+       "orig_attrs": [
+        "style"
+       ],
+       "out_attrs": [
+        "style"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "style": [
+         "color:#F37321",
+         "color:#F37321;"
+        ]
+       }
+      },
+      {
+       "tag": "img",
+       "orig_attrs": [
+        "class",
+        "src",
+        "alt"
+       ],
+       "out_attrs": [
+        "class",
+        "src",
+        "alt"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "class": [
+         "photo",
+         "photo fr-fic fr-dii"
+        ]
+       }
+      }
+     ]
+    },
+    "whitespace_identical_after_collapse": false,
+    "lines": [
+     72,
+     54
+    ]
+   },
+   "html.get after code view round trip == before": true,
+   "html.get after code view": {
+    "bytes_orig": 13224,
+    "bytes_out": 7567,
+    "identical": false,
+    "doctype": false,
+    "html_lang_ko": false,
+    "head_present": false,
+    "head_identical": false,
+    "meta_count": [
+     2,
+     0
+    ],
+    "title": null,
+    "script_blocks": [
+     1,
+     0
+    ],
+    "script_bodies_identical": false,
+    "style_blocks": [
+     1,
+     0
+    ],
+    "style_bodies_identical": false,
+    "comments": [
+     0,
+     0
+    ],
+    "data_uris": [
+     2,
+     1
+    ],
+    "data_uris_identical": false,
+    "markers_[^1]": [
+     1,
+     1
+    ],
+    "sup_links": [
+     1,
+     0
+    ],
+    "froala_traces": {
+     "fr-": 4,
+     "data-fr": 0,
+     "contenteditable": 0,
+     "Froala": 0,
+     "froala": 0
+    },
+    "my_badge": [
+     0,
+     0
+    ],
+    "text_identical_ws_collapsed": false,
+    "tags": [
+     47,
+     41
+    ],
+    "tag_seq_ratio": 0.773,
+    "attrs": {
+     "order_changed": 0,
+     "value_changed": 3,
+     "dropped": 0,
+     "added": 0,
+     "examples": [
+      {
+       "tag": "img",
+       "orig_attrs": [
+        "class",
+        "src",
+        "alt",
+        "width",
+        "height"
+       ],
+       "out_attrs": [
+        "class",
+        "src",
+        "alt",
+        "width",
+        "height"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "class": [
+         "logo",
+         "logo fr-fic fr-dii"
+        ]
+       }
+      },
+      {
+       "tag": "span",
+       "orig_attrs": [
+        "style"
+       ],
+       "out_attrs": [
+        "style"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "style": [
+         "color:#F37321",
+         "color:#F37321;"
+        ]
+       }
+      },
+      {
+       "tag": "img",
+       "orig_attrs": [
+        "class",
+        "src",
+        "alt"
+       ],
+       "out_attrs": [
+        "class",
+        "src",
+        "alt"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "class": [
+         "photo",
+         "photo fr-fic fr-dii"
+        ]
+       }
+      }
+     ]
+    },
+    "whitespace_identical_after_collapse": false,
+    "lines": [
+     72,
+     1
+    ]
+   }
+  },
+  "fullpage--cardnews": {
+   "options": {
+    "fullPage": true
+   },
+   "init_ms": 1550,
+   "iframe": true,
+   "script_ran_after_set": {
+    "li_sup": 0,
+    "trend_bars": 0,
+    "scripts": 0
+   },
+   "script_ran_after_codeview": {
+    "li_sup": 0,
+    "trend_bars": 0,
+    "scripts": 0
+   },
+   "html.get": {
+    "bytes_orig": 13224,
+    "bytes_out": 7724,
+    "identical": false,
+    "doctype": true,
+    "html_lang_ko": true,
+    "head_present": true,
+    "head_identical": false,
+    "meta_count": [
+     2,
+     2
+    ],
+    "title": "12호 — 가을 소식 카드뉴스",
+    "script_blocks": [
+     1,
+     0
+    ],
+    "script_bodies_identical": false,
+    "style_blocks": [
+     1,
+     0
+    ],
+    "style_bodies_identical": false,
+    "comments": [
+     0,
+     0
+    ],
+    "data_uris": [
+     2,
+     1
+    ],
+    "data_uris_identical": false,
+    "markers_[^1]": [
+     1,
+     1
+    ],
+    "sup_links": [
+     1,
+     0
+    ],
+    "froala_traces": {
+     "fr-": 4,
+     "data-fr": 0,
+     "contenteditable": 0,
+     "Froala": 0,
+     "froala": 0
+    },
+    "my_badge": [
+     0,
+     0
+    ],
+    "text_identical_ws_collapsed": false,
+    "tags": [
+     47,
+     46
+    ],
+    "tag_seq_ratio": 0.86,
+    "attrs": {
+     "order_changed": 0,
+     "value_changed": 3,
+     "dropped": 0,
+     "added": 0,
+     "examples": [
+      {
+       "tag": "img",
+       "orig_attrs": [
+        "class",
+        "src",
+        "alt",
+        "width",
+        "height"
+       ],
+       "out_attrs": [
+        "class",
+        "src",
+        "alt",
+        "width",
+        "height"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "class": [
+         "logo",
+         "logo fr-fic fr-dii"
+        ]
+       }
+      },
+      {
+       "tag": "span",
+       "orig_attrs": [
+        "style"
+       ],
+       "out_attrs": [
+        "style"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "style": [
+         "color:#F37321",
+         "color:#F37321;"
+        ]
+       }
+      },
+      {
+       "tag": "img",
+       "orig_attrs": [
+        "class",
+        "src",
+        "alt"
+       ],
+       "out_attrs": [
+        "class",
+        "src",
+        "alt"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "class": [
+         "photo",
+         "photo fr-fic fr-dii"
+        ]
+       }
+      }
+     ]
+    },
+    "whitespace_identical_after_collapse": false,
+    "lines": [
+     72,
+     1
+    ]
+   },
+   "html.get(true) == html.get()": true,
+   "codeView.get": {
+    "bytes_orig": 13224,
+    "bytes_out": 7948,
+    "identical": false,
+    "doctype": true,
+    "html_lang_ko": true,
+    "head_present": true,
+    "head_identical": false,
+    "meta_count": [
+     2,
+     2
+    ],
+    "title": "12호 — 가을 소식 카드뉴스",
+    "script_blocks": [
+     1,
+     0
+    ],
+    "script_bodies_identical": false,
+    "style_blocks": [
+     1,
+     0
+    ],
+    "style_bodies_identical": false,
+    "comments": [
+     0,
+     0
+    ],
+    "data_uris": [
+     2,
+     1
+    ],
+    "data_uris_identical": false,
+    "markers_[^1]": [
+     1,
+     1
+    ],
+    "sup_links": [
+     1,
+     0
+    ],
+    "froala_traces": {
+     "fr-": 4,
+     "data-fr": 0,
+     "contenteditable": 0,
+     "Froala": 0,
+     "froala": 0
+    },
+    "my_badge": [
+     0,
+     0
+    ],
+    "text_identical_ws_collapsed": false,
+    "tags": [
+     47,
+     46
+    ],
+    "tag_seq_ratio": 0.86,
+    "attrs": {
+     "order_changed": 0,
+     "value_changed": 3,
+     "dropped": 0,
+     "added": 0,
+     "examples": [
+      {
+       "tag": "img",
+       "orig_attrs": [
+        "class",
+        "src",
+        "alt",
+        "width",
+        "height"
+       ],
+       "out_attrs": [
+        "class",
+        "src",
+        "alt",
+        "width",
+        "height"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "class": [
+         "logo",
+         "logo fr-fic fr-dii"
+        ]
+       }
+      },
+      {
+       "tag": "span",
+       "orig_attrs": [
+        "style"
+       ],
+       "out_attrs": [
+        "style"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "style": [
+         "color:#F37321",
+         "color:#F37321;"
+        ]
+       }
+      },
+      {
+       "tag": "img",
+       "orig_attrs": [
+        "class",
+        "src",
+        "alt"
+       ],
+       "out_attrs": [
+        "class",
+        "src",
+        "alt"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "class": [
+         "photo",
+         "photo fr-fic fr-dii"
+        ]
+       }
+      }
+     ]
+    },
+    "whitespace_identical_after_collapse": false,
+    "lines": [
+     72,
+     63
+    ]
+   },
+   "html.get after code view round trip == before": true,
+   "html.get after code view": {
+    "bytes_orig": 13224,
+    "bytes_out": 7724,
+    "identical": false,
+    "doctype": true,
+    "html_lang_ko": true,
+    "head_present": true,
+    "head_identical": false,
+    "meta_count": [
+     2,
+     2
+    ],
+    "title": "12호 — 가을 소식 카드뉴스",
+    "script_blocks": [
+     1,
+     0
+    ],
+    "script_bodies_identical": false,
+    "style_blocks": [
+     1,
+     0
+    ],
+    "style_bodies_identical": false,
+    "comments": [
+     0,
+     0
+    ],
+    "data_uris": [
+     2,
+     1
+    ],
+    "data_uris_identical": false,
+    "markers_[^1]": [
+     1,
+     1
+    ],
+    "sup_links": [
+     1,
+     0
+    ],
+    "froala_traces": {
+     "fr-": 4,
+     "data-fr": 0,
+     "contenteditable": 0,
+     "Froala": 0,
+     "froala": 0
+    },
+    "my_badge": [
+     0,
+     0
+    ],
+    "text_identical_ws_collapsed": false,
+    "tags": [
+     47,
+     46
+    ],
+    "tag_seq_ratio": 0.86,
+    "attrs": {
+     "order_changed": 0,
+     "value_changed": 3,
+     "dropped": 0,
+     "added": 0,
+     "examples": [
+      {
+       "tag": "img",
+       "orig_attrs": [
+        "class",
+        "src",
+        "alt",
+        "width",
+        "height"
+       ],
+       "out_attrs": [
+        "class",
+        "src",
+        "alt",
+        "width",
+        "height"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "class": [
+         "logo",
+         "logo fr-fic fr-dii"
+        ]
+       }
+      },
+      {
+       "tag": "span",
+       "orig_attrs": [
+        "style"
+       ],
+       "out_attrs": [
+        "style"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "style": [
+         "color:#F37321",
+         "color:#F37321;"
+        ]
+       }
+      },
+      {
+       "tag": "img",
+       "orig_attrs": [
+        "class",
+        "src",
+        "alt"
+       ],
+       "out_attrs": [
+        "class",
+        "src",
+        "alt"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "class": [
+         "photo",
+         "photo fr-fic fr-dii"
+        ]
+       }
+      }
+     ]
+    },
+    "whitespace_identical_after_collapse": false,
+    "lines": [
+     72,
+     1
+    ]
+   },
+   "image_popup_buttons": [
+    "imageReplace",
+    "imageAlign",
+    "imageCaption",
+    "imageRemove",
+    "imageLink",
+    "linkOpen",
+    "linkEdit",
+    "linkRemove",
+    "imageDisplay",
+    "imageStyle",
+    "imageAlt",
+    "imageSize"
+   ],
+   "image_resizer_visible": true
+  },
+  "fullpage-permissive--cardnews": {
+   "options": {
+    "fullPage": true,
+    "htmlUntouched": true,
+    "htmlRemoveTags": [],
+    "htmlAllowedTags": [
+     ".*"
+    ],
+    "htmlAllowedAttrs": [
+     ".*"
+    ],
+    "htmlAllowComments": true
+   },
+   "init_ms": 1563,
+   "iframe": true,
+   "script_ran_after_set": {
+    "li_sup": 0,
+    "trend_bars": 0,
+    "scripts": 1
+   },
+   "script_ran_after_codeview": {
+    "li_sup": 0,
+    "trend_bars": 0,
+    "scripts": 1
+   },
+   "html.get": {
+    "bytes_orig": 13224,
+    "bytes_out": 13264,
+    "identical": false,
+    "doctype": true,
+    "html_lang_ko": true,
+    "head_present": true,
+    "head_identical": false,
+    "meta_count": [
+     2,
+     2
+    ],
+    "title": "12호 — 가을 소식 카드뉴스",
+    "script_blocks": [
+     1,
+     1
+    ],
+    "script_bodies_identical": true,
+    "style_blocks": [
+     1,
+     1
+    ],
+    "style_bodies_identical": true,
+    "comments": [
+     0,
+     0
+    ],
+    "data_uris": [
+     2,
+     2
+    ],
+    "data_uris_identical": true,
+    "markers_[^1]": [
+     1,
+     1
+    ],
+    "sup_links": [
+     1,
+     1
+    ],
+    "froala_traces": {
+     "fr-": 0,
+     "data-fr": 0,
+     "contenteditable": 0,
+     "Froala": 0,
+     "froala": 0
+    },
+    "my_badge": [
+     0,
+     0
+    ],
+    "text_identical_ws_collapsed": true,
+    "tags": [
+     47,
+     47
+    ],
+    "tag_seq_ratio": 0.894,
+    "attrs": {
+     "order_changed": 0,
+     "value_changed": 1,
+     "dropped": 0,
+     "added": 0,
+     "examples": [
+      {
+       "tag": "span",
+       "orig_attrs": [
+        "style"
+       ],
+       "out_attrs": [
+        "style"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "style": [
+         "color:#F37321",
+         "color:#F37321;"
+        ]
+       }
+      }
+     ]
+    },
+    "whitespace_identical_after_collapse": false,
+    "lines": [
+     72,
+     63
+    ]
+   },
+   "html.get(true) == html.get()": true,
+   "codeView.get": {
+    "bytes_orig": 13224,
+    "bytes_out": 13673,
+    "identical": false,
+    "doctype": true,
+    "html_lang_ko": true,
+    "head_present": true,
+    "head_identical": false,
+    "meta_count": [
+     2,
+     2
+    ],
+    "title": "12호 — 가을 소식 카드뉴스",
+    "script_blocks": [
+     1,
+     1
+    ],
+    "script_bodies_identical": false,
+    "style_blocks": [
+     1,
+     1
+    ],
+    "style_bodies_identical": false,
+    "comments": [
+     0,
+     0
+    ],
+    "data_uris": [
+     2,
+     2
+    ],
+    "data_uris_identical": true,
+    "markers_[^1]": [
+     1,
+     1
+    ],
+    "sup_links": [
+     1,
+     1
+    ],
+    "froala_traces": {
+     "fr-": 0,
+     "data-fr": 0,
+     "contenteditable": 0,
+     "Froala": 0,
+     "froala": 0
+    },
+    "my_badge": [
+     0,
+     0
+    ],
+    "text_identical_ws_collapsed": false,
+    "tags": [
+     47,
+     47
+    ],
+    "tag_seq_ratio": 0.894,
+    "attrs": {
+     "order_changed": 0,
+     "value_changed": 1,
+     "dropped": 0,
+     "added": 0,
+     "examples": [
+      {
+       "tag": "span",
+       "orig_attrs": [
+        "style"
+       ],
+       "out_attrs": [
+        "style"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "style": [
+         "color:#F37321",
+         "color:#F37321;"
+        ]
+       }
+      }
+     ]
+    },
+    "whitespace_identical_after_collapse": false,
+    "lines": [
+     72,
+     143
+    ]
+   },
+   "html.get after code view round trip == before": false,
+   "html.get after code view": {
+    "bytes_orig": 13224,
+    "bytes_out": 13496,
+    "identical": false,
+    "doctype": true,
+    "html_lang_ko": true,
+    "head_present": true,
+    "head_identical": false,
+    "meta_count": [
+     2,
+     2
+    ],
+    "title": "12호 — 가을 소식 카드뉴스",
+    "script_blocks": [
+     1,
+     1
+    ],
+    "script_bodies_identical": false,
+    "style_blocks": [
+     1,
+     1
+    ],
+    "style_bodies_identical": false,
+    "comments": [
+     0,
+     0
+    ],
+    "data_uris": [
+     2,
+     2
+    ],
+    "data_uris_identical": true,
+    "markers_[^1]": [
+     1,
+     1
+    ],
+    "sup_links": [
+     1,
+     1
+    ],
+    "froala_traces": {
+     "fr-": 0,
+     "data-fr": 0,
+     "contenteditable": 0,
+     "Froala": 0,
+     "froala": 0
+    },
+    "my_badge": [
+     0,
+     0
+    ],
+    "text_identical_ws_collapsed": false,
+    "tags": [
+     47,
+     47
+    ],
+    "tag_seq_ratio": 0.894,
+    "attrs": {
+     "order_changed": 0,
+     "value_changed": 1,
+     "dropped": 0,
+     "added": 0,
+     "examples": [
+      {
+       "tag": "span",
+       "orig_attrs": [
+        "style"
+       ],
+       "out_attrs": [
+        "style"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "style": [
+         "color:#F37321",
+         "color:#F37321;"
+        ]
+       }
+      }
+     ]
+    },
+    "whitespace_identical_after_collapse": false,
+    "lines": [
+     72,
+     134
+    ]
+   }
+  },
+  "fullpage--variant": {
+   "options": {
+    "fullPage": true
+   },
+   "init_ms": 1538,
+   "iframe": true,
+   "script_ran_after_set": {
+    "li_sup": 0,
+    "trend_bars": 0,
+    "scripts": 0
+   },
+   "script_ran_after_codeview": {
+    "li_sup": 0,
+    "trend_bars": 0,
+    "scripts": 0
+   },
+   "html.get": {
+    "bytes_orig": 13408,
+    "bytes_out": 7855,
+    "identical": false,
+    "doctype": true,
+    "html_lang_ko": true,
+    "head_present": true,
+    "head_identical": false,
+    "meta_count": [
+     2,
+     2
+    ],
+    "title": "12호 — 가을 소식 카드뉴스",
+    "script_blocks": [
+     1,
+     0
+    ],
+    "script_bodies_identical": false,
+    "style_blocks": [
+     1,
+     0
+    ],
+    "style_bodies_identical": false,
+    "comments": [
+     2,
+     2
+    ],
+    "data_uris": [
+     2,
+     1
+    ],
+    "data_uris_identical": false,
+    "markers_[^1]": [
+     1,
+     1
+    ],
+    "sup_links": [
+     1,
+     0
+    ],
+    "froala_traces": {
+     "fr-": 4,
+     "data-fr": 0,
+     "contenteditable": 0,
+     "Froala": 0,
+     "froala": 0
+    },
+    "my_badge": [
+     1,
+     0
+    ],
+    "text_identical_ws_collapsed": false,
+    "tags": [
+     49,
+     47
+    ],
+    "tag_seq_ratio": 0.854,
+    "attrs": {
+     "order_changed": 0,
+     "value_changed": 3,
+     "dropped": 0,
+     "added": 0,
+     "examples": [
+      {
+       "tag": "img",
+       "orig_attrs": [
+        "class",
+        "src",
+        "alt",
+        "width",
+        "height"
+       ],
+       "out_attrs": [
+        "class",
+        "src",
+        "alt",
+        "width",
+        "height"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "class": [
+         "logo",
+         "logo fr-fic fr-dii"
+        ]
+       }
+      },
+      {
+       "tag": "span",
+       "orig_attrs": [
+        "style"
+       ],
+       "out_attrs": [
+        "style"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "style": [
+         "color:#F37321",
+         "color:#F37321;"
+        ]
+       }
+      },
+      {
+       "tag": "img",
+       "orig_attrs": [
+        "class",
+        "src",
+        "alt"
+       ],
+       "out_attrs": [
+        "class",
+        "src",
+        "alt"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "class": [
+         "photo",
+         "photo fr-fic fr-dii"
+        ]
+       }
+      }
+     ]
+    },
+    "whitespace_identical_after_collapse": false,
+    "lines": [
+     76,
+     1
+    ]
+   },
+   "html.get(true) == html.get()": true,
+   "codeView.get": {
+    "bytes_orig": 13408,
+    "bytes_out": 8081,
+    "identical": false,
+    "doctype": true,
+    "html_lang_ko": true,
+    "head_present": true,
+    "head_identical": false,
+    "meta_count": [
+     2,
+     2
+    ],
+    "title": "12호 — 가을 소식 카드뉴스",
+    "script_blocks": [
+     1,
+     0
+    ],
+    "script_bodies_identical": false,
+    "style_blocks": [
+     1,
+     0
+    ],
+    "style_bodies_identical": false,
+    "comments": [
+     2,
+     2
+    ],
+    "data_uris": [
+     2,
+     1
+    ],
+    "data_uris_identical": false,
+    "markers_[^1]": [
+     1,
+     1
+    ],
+    "sup_links": [
+     1,
+     0
+    ],
+    "froala_traces": {
+     "fr-": 4,
+     "data-fr": 0,
+     "contenteditable": 0,
+     "Froala": 0,
+     "froala": 0
+    },
+    "my_badge": [
+     1,
+     0
+    ],
+    "text_identical_ws_collapsed": false,
+    "tags": [
+     49,
+     47
+    ],
+    "tag_seq_ratio": 0.854,
+    "attrs": {
+     "order_changed": 0,
+     "value_changed": 3,
+     "dropped": 0,
+     "added": 0,
+     "examples": [
+      {
+       "tag": "img",
+       "orig_attrs": [
+        "class",
+        "src",
+        "alt",
+        "width",
+        "height"
+       ],
+       "out_attrs": [
+        "class",
+        "src",
+        "alt",
+        "width",
+        "height"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "class": [
+         "logo",
+         "logo fr-fic fr-dii"
+        ]
+       }
+      },
+      {
+       "tag": "span",
+       "orig_attrs": [
+        "style"
+       ],
+       "out_attrs": [
+        "style"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "style": [
+         "color:#F37321",
+         "color:#F37321;"
+        ]
+       }
+      },
+      {
+       "tag": "img",
+       "orig_attrs": [
+        "class",
+        "src",
+        "alt"
+       ],
+       "out_attrs": [
+        "class",
+        "src",
+        "alt"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "class": [
+         "photo",
+         "photo fr-fic fr-dii"
+        ]
+       }
+      }
+     ]
+    },
+    "whitespace_identical_after_collapse": false,
+    "lines": [
+     76,
+     64
+    ]
+   },
+   "html.get after code view round trip == before": true,
+   "html.get after code view": {
+    "bytes_orig": 13408,
+    "bytes_out": 7855,
+    "identical": false,
+    "doctype": true,
+    "html_lang_ko": true,
+    "head_present": true,
+    "head_identical": false,
+    "meta_count": [
+     2,
+     2
+    ],
+    "title": "12호 — 가을 소식 카드뉴스",
+    "script_blocks": [
+     1,
+     0
+    ],
+    "script_bodies_identical": false,
+    "style_blocks": [
+     1,
+     0
+    ],
+    "style_bodies_identical": false,
+    "comments": [
+     2,
+     2
+    ],
+    "data_uris": [
+     2,
+     1
+    ],
+    "data_uris_identical": false,
+    "markers_[^1]": [
+     1,
+     1
+    ],
+    "sup_links": [
+     1,
+     0
+    ],
+    "froala_traces": {
+     "fr-": 4,
+     "data-fr": 0,
+     "contenteditable": 0,
+     "Froala": 0,
+     "froala": 0
+    },
+    "my_badge": [
+     1,
+     0
+    ],
+    "text_identical_ws_collapsed": false,
+    "tags": [
+     49,
+     47
+    ],
+    "tag_seq_ratio": 0.854,
+    "attrs": {
+     "order_changed": 0,
+     "value_changed": 3,
+     "dropped": 0,
+     "added": 0,
+     "examples": [
+      {
+       "tag": "img",
+       "orig_attrs": [
+        "class",
+        "src",
+        "alt",
+        "width",
+        "height"
+       ],
+       "out_attrs": [
+        "class",
+        "src",
+        "alt",
+        "width",
+        "height"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "class": [
+         "logo",
+         "logo fr-fic fr-dii"
+        ]
+       }
+      },
+      {
+       "tag": "span",
+       "orig_attrs": [
+        "style"
+       ],
+       "out_attrs": [
+        "style"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "style": [
+         "color:#F37321",
+         "color:#F37321;"
+        ]
+       }
+      },
+      {
+       "tag": "img",
+       "orig_attrs": [
+        "class",
+        "src",
+        "alt"
+       ],
+       "out_attrs": [
+        "class",
+        "src",
+        "alt"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "class": [
+         "photo",
+         "photo fr-fic fr-dii"
+        ]
+       }
+      }
+     ]
+    },
+    "whitespace_identical_after_collapse": false,
+    "lines": [
+     76,
+     1
+    ]
+   }
+  },
+  "fullpage-permissive--variant": {
+   "options": {
+    "fullPage": true,
+    "htmlUntouched": true,
+    "htmlRemoveTags": [],
+    "htmlAllowedTags": [
+     ".*"
+    ],
+    "htmlAllowedAttrs": [
+     ".*"
+    ],
+    "htmlAllowComments": true
+   },
+   "init_ms": 1535,
+   "iframe": true,
+   "script_ran_after_set": {
+    "li_sup": 0,
+    "trend_bars": 0,
+    "scripts": 1
+   },
+   "script_ran_after_codeview": {
+    "li_sup": 0,
+    "trend_bars": 0,
+    "scripts": 1
+   },
+   "html.get": {
+    "bytes_orig": 13408,
+    "bytes_out": 13447,
+    "identical": false,
+    "doctype": true,
+    "html_lang_ko": true,
+    "head_present": true,
+    "head_identical": false,
+    "meta_count": [
+     2,
+     2
+    ],
+    "title": "12호 — 가을 소식 카드뉴스",
+    "script_blocks": [
+     1,
+     1
+    ],
+    "script_bodies_identical": true,
+    "style_blocks": [
+     1,
+     1
+    ],
+    "style_bodies_identical": true,
+    "comments": [
+     2,
+     2
+    ],
+    "data_uris": [
+     2,
+     2
+    ],
+    "data_uris_identical": true,
+    "markers_[^1]": [
+     1,
+     1
+    ],
+    "sup_links": [
+     1,
+     1
+    ],
+    "froala_traces": {
+     "fr-": 0,
+     "data-fr": 0,
+     "contenteditable": 0,
+     "Froala": 0,
+     "froala": 0
+    },
+    "my_badge": [
+     1,
+     1
+    ],
+    "text_identical_ws_collapsed": true,
+    "tags": [
+     49,
+     49
+    ],
+    "tag_seq_ratio": 0.898,
+    "attrs": {
+     "order_changed": 0,
+     "value_changed": 1,
+     "dropped": 0,
+     "added": 0,
+     "examples": [
+      {
+       "tag": "span",
+       "orig_attrs": [
+        "style"
+       ],
+       "out_attrs": [
+        "style"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "style": [
+         "color:#F37321",
+         "color:#F37321;"
+        ]
+       }
+      }
+     ]
+    },
+    "whitespace_identical_after_collapse": false,
+    "lines": [
+     76,
+     66
+    ]
+   },
+   "html.get(true) == html.get()": true,
+   "codeView.get": {
+    "bytes_orig": 13408,
+    "bytes_out": 13861,
+    "identical": false,
+    "doctype": true,
+    "html_lang_ko": true,
+    "head_present": true,
+    "head_identical": false,
+    "meta_count": [
+     2,
+     2
+    ],
+    "title": "12호 — 가을 소식 카드뉴스",
+    "script_blocks": [
+     1,
+     1
+    ],
+    "script_bodies_identical": false,
+    "style_blocks": [
+     1,
+     1
+    ],
+    "style_bodies_identical": false,
+    "comments": [
+     2,
+     2
+    ],
+    "data_uris": [
+     2,
+     2
+    ],
+    "data_uris_identical": true,
+    "markers_[^1]": [
+     1,
+     1
+    ],
+    "sup_links": [
+     1,
+     1
+    ],
+    "froala_traces": {
+     "fr-": 0,
+     "data-fr": 0,
+     "contenteditable": 0,
+     "Froala": 0,
+     "froala": 0
+    },
+    "my_badge": [
+     1,
+     1
+    ],
+    "text_identical_ws_collapsed": false,
+    "tags": [
+     49,
+     49
+    ],
+    "tag_seq_ratio": 0.898,
+    "attrs": {
+     "order_changed": 0,
+     "value_changed": 1,
+     "dropped": 0,
+     "added": 0,
+     "examples": [
+      {
+       "tag": "span",
+       "orig_attrs": [
+        "style"
+       ],
+       "out_attrs": [
+        "style"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "style": [
+         "color:#F37321",
+         "color:#F37321;"
+        ]
+       }
+      }
+     ]
+    },
+    "whitespace_identical_after_collapse": false,
+    "lines": [
+     76,
+     147
+    ]
+   },
+   "html.get after code view round trip == before": false,
+   "html.get after code view": {
+    "bytes_orig": 13408,
+    "bytes_out": 13671,
+    "identical": false,
+    "doctype": true,
+    "html_lang_ko": true,
+    "head_present": true,
+    "head_identical": false,
+    "meta_count": [
+     2,
+     2
+    ],
+    "title": "12호 — 가을 소식 카드뉴스",
+    "script_blocks": [
+     1,
+     1
+    ],
+    "script_bodies_identical": false,
+    "style_blocks": [
+     1,
+     1
+    ],
+    "style_bodies_identical": false,
+    "comments": [
+     2,
+     2
+    ],
+    "data_uris": [
+     2,
+     2
+    ],
+    "data_uris_identical": true,
+    "markers_[^1]": [
+     1,
+     1
+    ],
+    "sup_links": [
+     1,
+     1
+    ],
+    "froala_traces": {
+     "fr-": 0,
+     "data-fr": 0,
+     "contenteditable": 0,
+     "Froala": 0,
+     "froala": 0
+    },
+    "my_badge": [
+     1,
+     1
+    ],
+    "text_identical_ws_collapsed": false,
+    "tags": [
+     49,
+     49
+    ],
+    "tag_seq_ratio": 0.898,
+    "attrs": {
+     "order_changed": 0,
+     "value_changed": 1,
+     "dropped": 0,
+     "added": 0,
+     "examples": [
+      {
+       "tag": "span",
+       "orig_attrs": [
+        "style"
+       ],
+       "out_attrs": [
+        "style"
+       ],
+       "lost": [],
+       "new": [],
+       "changed": {
+        "style": [
+         "color:#F37321",
+         "color:#F37321;"
+        ]
+       }
+      }
+     ]
+    },
+    "whitespace_identical_after_collapse": false,
+    "lines": [
+     76,
+     137
+    ]
+   }
+  }
+ },
+ "froala_runtime_version": "5.6.1",
+ "toolbar_buttons_default": [
+  "versionControl",
+  "autoSaveStatus",
+  "bold",
+  "italic",
+  "underline",
+  "moreText",
+  "alignLeft",
+  "alignCenter",
+  "formatOLSimple",
+  "moreParagraph",
+  "import_from_word",
+  "export_to_word",
+  "collabPanel",
+  "aiChatAssistant",
+  "aiAssist",
+  "aiShortCuts",
+  "aiChangeTone",
+  "aiTranslateTo",
+  "moreRich",
+  "undo",
+  "redo",
+  "moreMisc",
+  "collabMode",
+  "collabPresence",
+  "strikeThrough",
+  "subscript",
+  "superscript",
+  "fontFamily",
+  "fontSize",
+  "textColor",
+  "backgroundColor",
+  "inlineClass",
+  "inlineStyle",
+  "paintFormat",
+  "paintFormatOptions",
+  "clearFormatting",
+  "alignRight",
+  "alignJustify",
+  "formatOL",
+  "formatOLOptions",
+  "formatUL",
+  "formatULOptions",
+  "paragraphFormat",
+  "paragraphStyle",
+  "lineHeight",
+  "outdent",
+  "indent",
+  "quote",
+  "collabAddComment",
+  "markdown",
+  "insertAnchor",
+  "insertLink",
+  "insertFiles",
+  "insertImage",
+  "insertVideo",
+  "pageBreak",
+  "insertTable",
+  "emoticons",
+  "specialCharacters",
+  "insertFile",
+  "insertHR",
+  "openFilePicker",
+  "codeSnippet",
+  "fullscreen",
+  "print",
+  "getPDF",
+  "selectAll",
+  "html",
+  "help",
+  "findReplaceButton",
+  "accessibilityChecker"
+ ],
+ "banner_text": [
+  "Powered by",
+  "Powered by",
+  "Characters : 199",
+  "Words : 50"
+ ],
+ "console": [
+  "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "warning: Failed to decode downloaded font: data:font/woff2;base64,AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq",
+  "warning: OTS parsing error: invalid sfntVersion: 66051",
+  "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "warning: Failed to decode downloaded font: data:font/woff2;base64,AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq",
+  "warning: OTS parsing error: invalid sfntVersion: 66051",
+  "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "warning: Failed to decode downloaded font: data:font/woff2;base64,AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq",
+  "warning: OTS parsing error: invalid sfntVersion: 66051",
+  "error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "warning: Failed to decode downloaded font: data:font/woff2;base64,AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq",
+  "warning: OTS parsing error: invalid sfntVersion: 66051",
+  "error: Failed to load resource: the server responded with a status of 404 (Not Found)"
+ ]
+}

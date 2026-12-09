@@ -1,0 +1,22 @@
+--- input
++++ export
+@@ -28,3 +28,8 @@
+ 
+-  <section class="card" data-text="80">
++  <section class="card">
++    <div class="kicker"><b>02</b> 월별 추이</div>
++    <h2>석 달 연속<br>늘었습니다</h2>
++    <div class="fig" id="trend" aria-label="7월 8만, 8월 10만, 9월 12만"></div>
++    <p class="ref">자료: 지어낸 통계</p>
++  </section><section class="card" data-text="80">
+     <div class="kicker"><b>01</b> 방문객</div>
+@@ -37,8 +42,3 @@
+ 
+-  <section class="card">
+-    <div class="kicker"><b>02</b> 월별 추이</div>
+-    <h2>석 달 연속<br>늘었습니다</h2>
+-    <div class="fig" id="trend" aria-label="7월 8만, 8월 10만, 9월 12만"></div>
+-    <p class="ref">자료: 지어낸 통계</p>
+-  </section>
++  
+ 

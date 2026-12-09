@@ -1,0 +1,864 @@
+{
+ "cardnews-default": {
+  "bytes_identical": false,
+  "bytes": {
+   "original": 13224,
+   "getHtml": 7590,
+   "getCss": 5864
+  },
+  "doctype_in_getHtml": false,
+  "head_in_getHtml": false,
+  "title_kept_in_getHtml": true,
+  "meta_tags": {
+   "original": 2,
+   "getHtml": 2
+  },
+  "head_model_html": "<head></head>",
+  "wrapper_doctype": "",
+  "html_tag_attrs_in_getHtml": [],
+  "scripts": {
+   "original": 1,
+   "getHtml": 0,
+   "identical_bodies": [
+    false
+   ]
+  },
+  "comments": {
+   "original": 0,
+   "getHtml": 0,
+   "kept": []
+  },
+  "data_uris": {
+   "original": [
+    "ffce84e2fa/4119",
+    "126fac0ceb/6198"
+   ],
+   "in_getHtml": [
+    "126fac0ceb/6198"
+   ],
+   "in_getCss": [
+    "ffce84e2fa/4119"
+   ],
+   "all_kept_somewhere": true
+  },
+  "marker_[^1]": {
+   "original": 1,
+   "getHtml": 1
+  },
+  "elements": {
+   "original": 47,
+   "getHtml": 43,
+   "matched_by_tag_seq": 42,
+   "lost_tag_names": [
+    "head",
+    "html",
+    "script",
+    "style"
+   ],
+   "new_tag_names": []
+  },
+  "attributes": {
+   "reordered": 5,
+   "with_added_attrs": 1,
+   "with_removed_attrs": 1,
+   "with_changed_values": 0,
+   "examples": [
+    "<div> order ['class', 'id'] -> ['id', 'class']",
+    "<img> order ['class', 'src', 'alt', 'width', 'height'] -> ['src', 'alt', 'width', 'height', 'class']",
+    "<section> order ['class', 'data-text'] -> ['data-text', 'class']",
+    "<span> added ['id']; removed ['style']",
+    "<div> order ['class', 'id', 'aria-label'] -> ['id', 'aria-label', 'class']",
+    "<img> order ['class', 'src', 'alt'] -> ['src', 'alt', 'class']"
+   ]
+  },
+  "whitespace": {
+   "ws_only_text_nodes": {
+    "original": 39,
+    "getHtml": 0
+   },
+   "newlines": {
+    "original_body": 52,
+    "getHtml": 0
+   },
+   "visible_text_equal_ignoring_ws": true
+  },
+  "css": {
+   "protected_css_prefixed": true,
+   "font_face_kept": true,
+   "root_vars_kept": true,
+   "aspect_ratio_kept": true,
+   "getCss_equals_keepUnused": true
+  },
+  "computed_style": {
+   "original": {
+    "body": {
+     "background-color": "rgb(238, 238, 238)",
+     "margin-top": "0px"
+    },
+    ".cover": {
+     "background-color": "rgb(243, 115, 33)",
+     "color": "rgb(255, 255, 255)"
+    },
+    ".card:not(.cover)": {
+     "background-color": "rgb(255, 255, 255)",
+     "border-top-left-radius": "12px"
+    },
+    ".fig i": {
+     "background-color": "rgb(243, 115, 33)",
+     "flex-grow": "1"
+    },
+    "li span": {
+     "color": "rgb(243, 115, 33)"
+    },
+    "p (box-sizing)": {
+     "box-sizing": "content-box"
+    },
+    "main": null
+   },
+   "rebuilt": {
+    "body": {
+     "background-color": "rgb(238, 238, 238)",
+     "margin-top": "0px"
+    },
+    ".cover": {
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(255, 255, 255)"
+    },
+    ".card:not(.cover)": {
+     "background-color": "rgb(255, 255, 255)",
+     "border-top-left-radius": "12px"
+    },
+    ".fig i": null,
+    "li span": {
+     "color": "rgb(243, 115, 33)"
+    },
+    "p (box-sizing)": {
+     "box-sizing": "border-box"
+    },
+    "main": null
+   }
+  },
+  "canvas": {
+   "trendBars": 0,
+   "supLinks": 0,
+   "scriptsInCanvasDom": 0,
+   "bodyHasLiteralMarker": true,
+   "headTitle": "12호 — 가을 소식 카드뉴스"
+  },
+  "hasUndoAfterLoad": false,
+  "grapesjs_version": "0.23.9",
+  "console": [
+   "error: Failed to load resource: net::ERR_NAME_NOT_RESOLVED",
+   "warning: Failed to decode downloaded font: data:font/woff2;base64,AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq",
+   "warning: OTS parsing error: invalid sfntVersion: 66051"
+  ]
+ },
+ "cardnews-preserve": {
+  "bytes_identical": false,
+  "bytes": {
+   "original": 13224,
+   "getHtml": 8307,
+   "getCss": 5864
+  },
+  "doctype_in_getHtml": true,
+  "head_in_getHtml": true,
+  "title_kept_in_getHtml": true,
+  "meta_tags": {
+   "original": 2,
+   "getHtml": 2
+  },
+  "head_model_html": "<head>\n<meta charset=\"utf-8\"/>\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/>\n<title>12호 — 가을 소식 카드뉴스</title>\n\n</head>",
+  "wrapper_doctype": "<!DOCTYPE html>",
+  "html_tag_attrs_in_getHtml": [
+   "<html lang=\"ko\">"
+  ],
+  "scripts": {
+   "original": 1,
+   "getHtml": 1,
+   "identical_bodies": [
+    true
+   ]
+  },
+  "comments": {
+   "original": 0,
+   "getHtml": 0,
+   "kept": []
+  },
+  "data_uris": {
+   "original": [
+    "ffce84e2fa/4119",
+    "126fac0ceb/6198"
+   ],
+   "in_getHtml": [
+    "126fac0ceb/6198"
+   ],
+   "in_getCss": [
+    "ffce84e2fa/4119"
+   ],
+   "all_kept_somewhere": true
+  },
+  "marker_[^1]": {
+   "original": 1,
+   "getHtml": 1
+  },
+  "elements": {
+   "original": 47,
+   "getHtml": 46,
+   "matched_by_tag_seq": 46,
+   "lost_tag_names": [
+    "style"
+   ],
+   "new_tag_names": []
+  },
+  "attributes": {
+   "reordered": 5,
+   "with_added_attrs": 1,
+   "with_removed_attrs": 1,
+   "with_changed_values": 0,
+   "examples": [
+    "<div> order ['class', 'id'] -> ['id', 'class']",
+    "<img> order ['class', 'src', 'alt', 'width', 'height'] -> ['src', 'alt', 'width', 'height', 'class']",
+    "<section> order ['class', 'data-text'] -> ['data-text', 'class']",
+    "<span> added ['id']; removed ['style']",
+    "<div> order ['class', 'id', 'aria-label'] -> ['id', 'aria-label', 'class']",
+    "<img> order ['class', 'src', 'alt'] -> ['src', 'alt', 'class']"
+   ]
+  },
+  "whitespace": {
+   "ws_only_text_nodes": {
+    "original": 39,
+    "getHtml": 37
+   },
+   "newlines": {
+    "original_body": 52,
+    "getHtml": 57
+   },
+   "visible_text_equal_ignoring_ws": true
+  },
+  "css": {
+   "protected_css_prefixed": true,
+   "font_face_kept": true,
+   "root_vars_kept": true,
+   "aspect_ratio_kept": true,
+   "getCss_equals_keepUnused": true
+  },
+  "computed_style": {
+   "original": {
+    "body": {
+     "background-color": "rgb(238, 238, 238)",
+     "margin-top": "0px"
+    },
+    ".cover": {
+     "background-color": "rgb(243, 115, 33)",
+     "color": "rgb(255, 255, 255)"
+    },
+    ".card:not(.cover)": {
+     "background-color": "rgb(255, 255, 255)",
+     "border-top-left-radius": "12px"
+    },
+    ".fig i": {
+     "background-color": "rgb(243, 115, 33)",
+     "flex-grow": "1"
+    },
+    "li span": {
+     "color": "rgb(243, 115, 33)"
+    },
+    "p (box-sizing)": {
+     "box-sizing": "content-box"
+    },
+    "main": null
+   },
+   "rebuilt": {
+    "body": {
+     "background-color": "rgb(238, 238, 238)",
+     "margin-top": "0px"
+    },
+    ".cover": {
+     "background-color": "rgb(255, 255, 255)",
+     "color": "rgb(255, 255, 255)"
+    },
+    ".card:not(.cover)": {
+     "background-color": "rgb(255, 255, 255)",
+     "border-top-left-radius": "12px"
+    },
+    ".fig i": {
+     "background-color": "rgba(0, 0, 0, 0)",
+     "flex-grow": "1"
+    },
+    "li span": {
+     "color": "rgb(243, 115, 33)"
+    },
+    "p (box-sizing)": {
+     "box-sizing": "border-box"
+    },
+    "main": null
+   }
+  },
+  "canvas": {
+   "trendBars": 3,
+   "supLinks": 1,
+   "scriptsInCanvasDom": 1,
+   "bodyHasLiteralMarker": false,
+   "headTitle": "12호 — 가을 소식 카드뉴스"
+  },
+  "hasUndoAfterLoad": false,
+  "grapesjs_version": "0.23.9",
+  "console": [
+   "error: Failed to load resource: net::ERR_NAME_NOT_RESOLVED",
+   "warning: Failed to decode downloaded font: data:font/woff2;base64,AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq",
+   "warning: OTS parsing error: invalid sfntVersion: 66051"
+  ]
+ },
+ "cardnews-preserve_postcss": {
+  "bytes_identical": false,
+  "bytes": {
+   "original": 13224,
+   "getHtml": 8307,
+   "getCss": 4968
+  },
+  "doctype_in_getHtml": true,
+  "head_in_getHtml": true,
+  "title_kept_in_getHtml": true,
+  "meta_tags": {
+   "original": 2,
+   "getHtml": 2
+  },
+  "head_model_html": "<head>\n<meta charset=\"utf-8\"/>\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/>\n<title>12호 — 가을 소식 카드뉴스</title>\n\n</head>",
+  "wrapper_doctype": "<!DOCTYPE html>",
+  "html_tag_attrs_in_getHtml": [
+   "<html lang=\"ko\">"
+  ],
+  "scripts": {
+   "original": 1,
+   "getHtml": 1,
+   "identical_bodies": [
+    true
+   ]
+  },
+  "comments": {
+   "original": 0,
+   "getHtml": 0,
+   "kept": []
+  },
+  "data_uris": {
+   "original": [
+    "ffce84e2fa/4119",
+    "126fac0ceb/6198"
+   ],
+   "in_getHtml": [
+    "126fac0ceb/6198"
+   ],
+   "in_getCss": [
+    "ffce84e2fa/4119"
+   ],
+   "all_kept_somewhere": true
+  },
+  "marker_[^1]": {
+   "original": 1,
+   "getHtml": 1
+  },
+  "elements": {
+   "original": 47,
+   "getHtml": 46,
+   "matched_by_tag_seq": 46,
+   "lost_tag_names": [
+    "style"
+   ],
+   "new_tag_names": []
+  },
+  "attributes": {
+   "reordered": 5,
+   "with_added_attrs": 1,
+   "with_removed_attrs": 1,
+   "with_changed_values": 0,
+   "examples": [
+    "<div> order ['class', 'id'] -> ['id', 'class']",
+    "<img> order ['class', 'src', 'alt', 'width', 'height'] -> ['src', 'alt', 'width', 'height', 'class']",
+    "<section> order ['class', 'data-text'] -> ['data-text', 'class']",
+    "<span> added ['id']; removed ['style']",
+    "<div> order ['class', 'id', 'aria-label'] -> ['id', 'aria-label', 'class']",
+    "<img> order ['class', 'src', 'alt'] -> ['src', 'alt', 'class']"
+   ]
+  },
+  "whitespace": {
+   "ws_only_text_nodes": {
+    "original": 39,
+    "getHtml": 37
+   },
+   "newlines": {
+    "original_body": 52,
+    "getHtml": 57
+   },
+   "visible_text_equal_ignoring_ws": true
+  },
+  "css": {
+   "protected_css_prefixed": true,
+   "font_face_kept": true,
+   "root_vars_kept": true,
+   "aspect_ratio_kept": true,
+   "getCss_equals_keepUnused": true
+  },
+  "computed_style": {
+   "original": {
+    "body": {
+     "background-color": "rgb(238, 238, 238)",
+     "margin-top": "0px"
+    },
+    ".cover": {
+     "background-color": "rgb(243, 115, 33)",
+     "color": "rgb(255, 255, 255)"
+    },
+    ".card:not(.cover)": {
+     "background-color": "rgb(255, 255, 255)",
+     "border-top-left-radius": "12px"
+    },
+    ".fig i": {
+     "background-color": "rgb(243, 115, 33)",
+     "flex-grow": "1"
+    },
+    "li span": {
+     "color": "rgb(243, 115, 33)"
+    },
+    "p (box-sizing)": {
+     "box-sizing": "content-box"
+    },
+    "main": null
+   },
+   "rebuilt": {
+    "body": {
+     "background-color": "rgb(238, 238, 238)",
+     "margin-top": "0px"
+    },
+    ".cover": {
+     "background-color": "rgb(243, 115, 33)",
+     "color": "rgb(255, 255, 255)"
+    },
+    ".card:not(.cover)": {
+     "background-color": "rgb(255, 255, 255)",
+     "border-top-left-radius": "12px"
+    },
+    ".fig i": {
+     "background-color": "rgb(243, 115, 33)",
+     "flex-grow": "1"
+    },
+    "li span": {
+     "color": "rgb(243, 115, 33)"
+    },
+    "p (box-sizing)": {
+     "box-sizing": "border-box"
+    },
+    "main": null
+   }
+  },
+  "canvas": {
+   "trendBars": 3,
+   "supLinks": 1,
+   "scriptsInCanvasDom": 1,
+   "bodyHasLiteralMarker": false,
+   "headTitle": "12호 — 가을 소식 카드뉴스"
+  },
+  "hasUndoAfterLoad": false,
+  "grapesjs_version": "0.23.9",
+  "console": [
+   "error: Failed to load resource: net::ERR_NAME_NOT_RESOLVED",
+   "warning: Failed to decode downloaded font: data:font/woff2;base64,AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq",
+   "warning: OTS parsing error: invalid sfntVersion: 66051"
+  ]
+ },
+ "probe-default": {
+  "bytes_identical": false,
+  "bytes": {
+   "original": 972,
+   "getHtml": 662,
+   "getCss": 146
+  },
+  "doctype_in_getHtml": false,
+  "head_in_getHtml": false,
+  "title_kept_in_getHtml": true,
+  "meta_tags": {
+   "original": 1,
+   "getHtml": 1
+  },
+  "head_model_html": "<head></head>",
+  "wrapper_doctype": "",
+  "html_tag_attrs_in_getHtml": [],
+  "scripts": {
+   "original": 2,
+   "getHtml": 0,
+   "identical_bodies": [
+    false,
+    false
+   ]
+  },
+  "comments": {
+   "original": 2,
+   "getHtml": 1,
+   "kept": [
+    false,
+    true
+   ]
+  },
+  "data_uris": {
+   "original": [],
+   "in_getHtml": [],
+   "in_getCss": [],
+   "all_kept_somewhere": true
+  },
+  "marker_[^1]": {
+   "original": 0,
+   "getHtml": 0
+  },
+  "elements": {
+   "original": 20,
+   "getHtml": 17,
+   "matched_by_tag_seq": 15,
+   "lost_tag_names": [
+    "head",
+    "html",
+    "script"
+   ],
+   "new_tag_names": [
+    "tbody"
+   ]
+  },
+  "attributes": {
+   "reordered": 1,
+   "with_added_attrs": 0,
+   "with_removed_attrs": 3,
+   "with_changed_values": 0,
+   "examples": [
+    "<main> order ['data-z', 'class', 'id', 'style'] -> ['data-z', 'id', 'class']; removed ['style']",
+    "<button> removed ['onclick']",
+    "<a> removed ['href']"
+   ]
+  },
+  "whitespace": {
+   "ws_only_text_nodes": {
+    "original": 19,
+    "getHtml": 0
+   },
+   "newlines": {
+    "original_body": 16,
+    "getHtml": 1
+   },
+   "visible_text_equal_ignoring_ws": true
+  },
+  "css": {
+   "protected_css_prefixed": true,
+   "font_face_kept": false,
+   "root_vars_kept": false,
+   "aspect_ratio_kept": false,
+   "getCss_equals_keepUnused": true
+  },
+  "computed_style": {
+   "original": {
+    "body": {
+     "background-color": "rgba(0, 0, 0, 0)",
+     "margin-top": "8px"
+    },
+    ".cover": null,
+    ".card:not(.cover)": null,
+    ".fig i": null,
+    "li span": null,
+    "p (box-sizing)": {
+     "box-sizing": "content-box"
+    },
+    "main": {
+     "color": "rgb(51, 51, 51)",
+     "padding-top": "4px"
+    }
+   },
+   "rebuilt": {
+    "body": {
+     "background-color": "rgba(0, 0, 0, 0)",
+     "margin-top": "0px"
+    },
+    ".cover": null,
+    ".card:not(.cover)": null,
+    ".fig i": null,
+    "li span": null,
+    "p (box-sizing)": {
+     "box-sizing": "border-box"
+    },
+    "main": {
+     "color": "rgb(51, 51, 51)",
+     "padding-top": "4px"
+    }
+   }
+  },
+  "canvas": {
+   "trendBars": 0,
+   "supLinks": 0,
+   "scriptsInCanvasDom": 0,
+   "bodyHasLiteralMarker": false,
+   "headTitle": "probe — 덧붙인 확인용(지어낸 파일)"
+  },
+  "hasUndoAfterLoad": false,
+  "grapesjs_version": "0.23.9",
+  "console": [
+   "error: Failed to load resource: net::ERR_NAME_NOT_RESOLVED"
+  ]
+ },
+ "probe-preserve": {
+  "bytes_identical": false,
+  "bytes": {
+   "original": 972,
+   "getHtml": 959,
+   "getCss": 146
+  },
+  "doctype_in_getHtml": true,
+  "head_in_getHtml": true,
+  "title_kept_in_getHtml": true,
+  "meta_tags": {
+   "original": 1,
+   "getHtml": 1
+  },
+  "head_model_html": "<head>\n<meta charset=\"utf-8\"/>\n<title>probe — 덧붙인 확인용(지어낸 파일)</title>\n<!-- head comment: keep me -->\n<link rel=\"stylesheet\" href=\"https://cdn.example.com/x.css\"/>\n</head>",
+  "wrapper_doctype": "<!DOCTYPE html>",
+  "html_tag_attrs_in_getHtml": [
+   "<html lang=\"ko\" data-theme=\"light\">"
+  ],
+  "scripts": {
+   "original": 2,
+   "getHtml": 2,
+   "identical_bodies": [
+    true,
+    true
+   ]
+  },
+  "comments": {
+   "original": 2,
+   "getHtml": 2,
+   "kept": [
+    true,
+    true
+   ]
+  },
+  "data_uris": {
+   "original": [],
+   "in_getHtml": [],
+   "in_getCss": [],
+   "all_kept_somewhere": true
+  },
+  "marker_[^1]": {
+   "original": 0,
+   "getHtml": 0
+  },
+  "elements": {
+   "original": 20,
+   "getHtml": 21,
+   "matched_by_tag_seq": 20,
+   "lost_tag_names": [],
+   "new_tag_names": [
+    "tbody"
+   ]
+  },
+  "attributes": {
+   "reordered": 1,
+   "with_added_attrs": 0,
+   "with_removed_attrs": 1,
+   "with_changed_values": 0,
+   "examples": [
+    "<main> order ['data-z', 'class', 'id', 'style'] -> ['data-z', 'id', 'class']; removed ['style']"
+   ]
+  },
+  "whitespace": {
+   "ws_only_text_nodes": {
+    "original": 19,
+    "getHtml": 16
+   },
+   "newlines": {
+    "original_body": 16,
+    "getHtml": 21
+   },
+   "visible_text_equal_ignoring_ws": true
+  },
+  "css": {
+   "protected_css_prefixed": true,
+   "font_face_kept": false,
+   "root_vars_kept": false,
+   "aspect_ratio_kept": false,
+   "getCss_equals_keepUnused": true
+  },
+  "computed_style": {
+   "original": {
+    "body": {
+     "background-color": "rgba(0, 0, 0, 0)",
+     "margin-top": "8px"
+    },
+    ".cover": null,
+    ".card:not(.cover)": null,
+    ".fig i": null,
+    "li span": null,
+    "p (box-sizing)": {
+     "box-sizing": "content-box"
+    },
+    "main": {
+     "color": "rgb(51, 51, 51)",
+     "padding-top": "4px"
+    }
+   },
+   "rebuilt": {
+    "body": {
+     "background-color": "rgba(0, 0, 0, 0)",
+     "margin-top": "0px"
+    },
+    ".cover": null,
+    ".card:not(.cover)": null,
+    ".fig i": null,
+    "li span": null,
+    "p (box-sizing)": {
+     "box-sizing": "border-box"
+    },
+    "main": {
+     "color": "rgb(51, 51, 51)",
+     "padding-top": "4px"
+    }
+   }
+  },
+  "canvas": {
+   "trendBars": 0,
+   "supLinks": 0,
+   "scriptsInCanvasDom": 2,
+   "bodyHasLiteralMarker": false,
+   "headTitle": "probe — 덧붙인 확인용(지어낸 파일)"
+  },
+  "hasUndoAfterLoad": false,
+  "grapesjs_version": "0.23.9",
+  "console": [
+   "error: Failed to load resource: net::ERR_NAME_NOT_RESOLVED",
+   "log: module script"
+  ]
+ },
+ "probe-preserve_postcss": {
+  "bytes_identical": false,
+  "bytes": {
+   "original": 972,
+   "getHtml": 959,
+   "getCss": 77
+  },
+  "doctype_in_getHtml": true,
+  "head_in_getHtml": true,
+  "title_kept_in_getHtml": true,
+  "meta_tags": {
+   "original": 1,
+   "getHtml": 1
+  },
+  "head_model_html": "<head>\n<meta charset=\"utf-8\"/>\n<title>probe — 덧붙인 확인용(지어낸 파일)</title>\n<!-- head comment: keep me -->\n<link rel=\"stylesheet\" href=\"https://cdn.example.com/x.css\"/>\n</head>",
+  "wrapper_doctype": "<!DOCTYPE html>",
+  "html_tag_attrs_in_getHtml": [
+   "<html lang=\"ko\" data-theme=\"light\">"
+  ],
+  "scripts": {
+   "original": 2,
+   "getHtml": 2,
+   "identical_bodies": [
+    true,
+    true
+   ]
+  },
+  "comments": {
+   "original": 2,
+   "getHtml": 2,
+   "kept": [
+    true,
+    true
+   ]
+  },
+  "data_uris": {
+   "original": [],
+   "in_getHtml": [],
+   "in_getCss": [],
+   "all_kept_somewhere": true
+  },
+  "marker_[^1]": {
+   "original": 0,
+   "getHtml": 0
+  },
+  "elements": {
+   "original": 20,
+   "getHtml": 21,
+   "matched_by_tag_seq": 20,
+   "lost_tag_names": [],
+   "new_tag_names": [
+    "tbody"
+   ]
+  },
+  "attributes": {
+   "reordered": 1,
+   "with_added_attrs": 0,
+   "with_removed_attrs": 1,
+   "with_changed_values": 0,
+   "examples": [
+    "<main> order ['data-z', 'class', 'id', 'style'] -> ['data-z', 'id', 'class']; removed ['style']"
+   ]
+  },
+  "whitespace": {
+   "ws_only_text_nodes": {
+    "original": 19,
+    "getHtml": 16
+   },
+   "newlines": {
+    "original_body": 16,
+    "getHtml": 21
+   },
+   "visible_text_equal_ignoring_ws": true
+  },
+  "css": {
+   "protected_css_prefixed": true,
+   "font_face_kept": false,
+   "root_vars_kept": false,
+   "aspect_ratio_kept": false,
+   "getCss_equals_keepUnused": true
+  },
+  "computed_style": {
+   "original": {
+    "body": {
+     "background-color": "rgba(0, 0, 0, 0)",
+     "margin-top": "8px"
+    },
+    ".cover": null,
+    ".card:not(.cover)": null,
+    ".fig i": null,
+    "li span": null,
+    "p (box-sizing)": {
+     "box-sizing": "content-box"
+    },
+    "main": {
+     "color": "rgb(51, 51, 51)",
+     "padding-top": "4px"
+    }
+   },
+   "rebuilt": {
+    "body": {
+     "background-color": "rgba(0, 0, 0, 0)",
+     "margin-top": "0px"
+    },
+    ".cover": null,
+    ".card:not(.cover)": null,
+    ".fig i": null,
+    "li span": null,
+    "p (box-sizing)": {
+     "box-sizing": "border-box"
+    },
+    "main": {
+     "color": "rgb(51, 51, 51)",
+     "padding-top": "4px"
+    }
+   }
+  },
+  "canvas": {
+   "trendBars": 0,
+   "supLinks": 0,
+   "scriptsInCanvasDom": 2,
+   "bodyHasLiteralMarker": false,
+   "headTitle": "probe — 덧붙인 확인용(지어낸 파일)"
+  },
+  "hasUndoAfterLoad": false,
+  "grapesjs_version": "0.23.9",
+  "console": [
+   "error: Failed to load resource: net::ERR_NAME_NOT_RESOLVED",
+   "log: module script"
+  ]
+ }
+}
