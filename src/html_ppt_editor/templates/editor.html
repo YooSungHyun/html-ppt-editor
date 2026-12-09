@@ -10,18 +10,31 @@
   <div class="bar-actions">
     <button class="small" data-undo title="한 걸음 되돌리기 — Claude 의 요청 하나, 손으로 고친 것 하나가 한 걸음입니다">되돌리기</button>
     <button class="small" data-redo>다시 하기</button>
-    <label class="switch" title="미리보기에서 요소를 골라 옮기거나 지우고, 글을 두 번 눌러 직접 고칩니다">
-      <input type="checkbox" data-edit-mode> <span>손으로 고치기</span>
-    </label>
     <a class="button small primary" data-download href="/docs/{{ s.id }}/download">내려받기</a>
   </div>
 </header>
 
 <div class="work">
-  <section class="stage" aria-label="미리보기">
+  <section class="stage" aria-label="문서">
+    <div class="tabs" role="tablist" aria-label="보기">
+      <button role="tab" class="tab" data-tab="edit" aria-selected="true" title="화면 그대로 고칩니다: 글은 두 번 눌러 쓰고, 요소는 한 번 눌러 고릅니다">편집</button>
+      <button role="tab" class="tab" data-tab="html" aria-selected="false" title="HTML 소스를 직접 고칩니다">HTML</button>
+      <button role="tab" class="tab" data-tab="view" aria-selected="false" title="브라우저에서 보이는 그대로 — 링크와 문서의 스크립트가 동작합니다">미리보기</button>
+    </div>
     <p class="notice warn" data-missing hidden></p>
     <p class="notice warn" data-overflow hidden></p>
-    <iframe class="frame" title="미리보기: {{ s.name }}" sandbox="allow-scripts allow-popups allow-modals" src="{{ s.frame }}?v={{ s.v }}" data-frame></iframe>
+    <iframe class="frame" title="문서: {{ s.name }}" sandbox="allow-scripts allow-popups allow-modals" src="{{ s.frame }}?v={{ s.v }}" data-frame></iframe>
+    <div class="source" data-source hidden>
+      <div class="source-bar">
+        <span class="source-note" data-source-note>지금 판의 HTML 입니다. 그림·서체 같은 data: 덩어리는 ⟦DATA#n⟧ 로 접혀 있습니다 — 그 글자는 그대로 두세요.</span>
+        <button type="button" class="small" data-source-reload>다시 불러오기</button>
+        <button type="button" class="small primary" data-source-apply>적용</button>
+      </div>
+      <div class="source-body">
+        <pre class="source-lines" data-source-lines aria-hidden="true"></pre>
+        <textarea class="source-text" data-source-text spellcheck="false" wrap="off" aria-label="HTML 소스"></textarea>
+      </div>
+    </div>
   </section>
 
   <aside class="side" aria-label="Claude 와 대화">

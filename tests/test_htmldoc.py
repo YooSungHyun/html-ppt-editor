@@ -467,3 +467,53 @@ def test_duplicate_and_insert_keep_a_crlf_file_crlf():
     k, e = _elem(crlf, "h2", "아쉬운 점")
     out, _, sel = htmldoc.insert_image_after(crlf, k, e.key, "x.png")
     assert htmldoc.pure_crlf(out) and htmldoc.elements(out)[sel].tag == "img"
+
+
+# ── the HTML tab: apply_source ───────────────────────────────────────
+def _src_edit(src, change):
+    view = htmldoc.source_view(src)
+    return htmldoc.apply_source(src, change(view))
+
+
+def test_source_view_is_lf_and_folded_and_applying_it_unchanged_changes_nothing():
+    crlf = CARD.replace("\n", "\r\n")
+    view = htmldoc.source_view(crlf)
+    assert "\r" not in view and "base64," not in view
+    assert htmldoc.apply_source(crlf, view) == (crlf, [])
+
+
+def test_source_edit_in_a_crlf_file_adds_and_deletes_lines_and_stays_crlf():
+    crlf = SLIDES.replace("\n", "\r\n")
+    out, said = _src_edit(
+        crlf,
+        lambda v: v.replace("    <li>결제 오류가 두 번 났다</li>\n", "").replace(
+            "<h2>잘한 점</h2>\n", "<h2>잘한 점</h2>\n  <p>새 줄 1</p>\n  <p>새 줄 2</p>\n"
+        ),
+    )
+    assert htmldoc.pure_crlf(out)
+    assert "결제 오류가" not in out and "<p>새 줄 1</p>\r\n  <p>새 줄 2</p>\r\n" in out
+    untouched = [ln for ln in crlf.split("\r\n") if "결제 오류가" not in ln]
+    assert all(ln in out.split("\r\n") for ln in untouched)  # every other line byte for byte
+    assert len(said) == 2
+
+
+def test_source_edit_keeps_blobs_and_mixed_line_breaks():
+    mixed = CARD.replace("<h2>석 달 연속<br>늘었습니다</h2>\n", "<h2>석 달 연속<br>늘었습니다</h2>\r\n")
+    out, _ = _src_edit(mixed, lambda v: v.replace("다음 호는 11월 1일에", "다음 호는 11월 2일에"))
+    assert out == mixed.replace(
+        "다음 호는 11월 1일에", "다음 호는 11월 2일에"
+    )  # the one CRLF line kept, blobs back
+    with pytest.raises(htmldoc.EditError):
+        _src_edit(CARD, lambda v: v.replace("⟦DATA#1", "⟦DATA#9"))
+
+
+def test_source_deleting_a_picture_line_drops_its_blob():
+    f = htmldoc.fold(CARD)
+    out, _ = _src_edit(CARD, lambda v: "\n".join(ln for ln in v.split("\n") if 'class="logo"' not in ln))
+    assert f.blobs[1] not in out and f.blobs[0] in out
+
+
+def test_element_lines_for_the_html_tab():
+    k, e = _elem(SLIDES, "section", 'id="s3"')
+    assert htmldoc.element_lines(SLIDES, k, e.key) == (36, 44)
+    assert htmldoc.element_lines(SLIDES, k, "0" * 12) is None

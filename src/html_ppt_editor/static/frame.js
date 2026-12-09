@@ -263,7 +263,12 @@
   document.addEventListener(
     "focusout",
     function (ev) {
-      if (editing && ev.target === editing.el && !inBar(ev.relatedTarget)) finish(true);
+      if (!editing || ev.target !== editing.el || inBar(ev.relatedTarget)) return;
+      // focus that leaves the preview for the page around it (its toolbar, the chat) keeps the text open: the page
+      // asks for a save before it does anything with the document. Focus moving elsewhere in the preview saves.
+      setTimeout(function () {
+        if (editing && document.hasFocus() && !editing.el.contains(document.activeElement)) finish(true);
+      }, 0);
     },
     true
   );
@@ -468,6 +473,10 @@
         if (editing) finish(true);
         select(null, true);
       }
+    } else if (m.kind === "flush") {
+      // the page is about to download, send, switch tab... : save what is being typed first, then say so
+      if (editing) finish(true);
+      say("flushed", {});
     } else if (m.kind === "select") {
       var el = m.k == null ? null : document.querySelector('[data-hpe-e="' + m.k + '"]');
       select(el, !el); // tell the page what is picked now (its number and fingerprint in this version)

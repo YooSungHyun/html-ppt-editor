@@ -88,7 +88,19 @@ body.editor { height: 100vh; display: flex; flex-direction: column; overflow: hi
 .switch:has(input:checked) { background: var(--blue-tint); color: var(--blue-deep); }
 
 .work { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 410px; min-height: 0; }
-.stage { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 14px; min-height: 0; }
+.stage { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 14px; min-height: 0; }
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--rule); }
+.tab { border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: transparent; color: var(--graphite); padding: 6px 16px; margin-bottom: -1px; }
+.tab[aria-selected="true"] { background: var(--paper); color: var(--ink); border-color: var(--rule); font-weight: 600; }
+.tab:hover:not([aria-selected="true"]) { color: var(--ink); border-color: transparent; }
+.source { flex: 1; display: flex; flex-direction: column; min-height: 0; background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; }
+.source-bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--rule); font-size: 13px; }
+.source-note { color: var(--graphite); margin-right: auto; }
+.source-body { flex: 1; display: flex; min-height: 0; }
+.source-lines, .source-text { margin: 0; font: 13px/1.5 ui-monospace, "D2Coding", "Consolas", monospace; padding: 8px 10px; }
+.source-lines { overflow: hidden; color: #a3a9b0; text-align: right; user-select: none; background: #f6f7f9; border-right: 1px solid var(--rule); min-width: 4.5em; }
+.source-text { flex: 1; border: 0; resize: none; outline: none; white-space: pre; overflow: auto; tab-size: 2; color: var(--ink); }
+.source-text::selection { background: var(--blue-tint); }
 .frame { flex: 1; width: 100%; border: 1px solid var(--rule); border-radius: 4px; background: #fff; box-shadow: 0 1px 0 rgba(31,35,40,.04); }
 .stage.editing .frame { border-color: var(--blue); }
 

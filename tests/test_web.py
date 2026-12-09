@@ -1,3 +1,4 @@
+import codecs
 import io
 import time
 import zipfile
@@ -432,3 +433,52 @@ def test_insert_a_picture_after_the_picked_element_in_html_and_zip(client):
         headers=ORIGIN,
     )
     assert stale.status_code == 409
+
+
+def test_html_tab_source_edits_keep_every_other_byte_in_any_encoding(client):
+    page = '<!doctype html>\r\n<html><head><meta charset="euc-kr"><title>한글</title></head>\r\n<body>\r\n<h1>제목입니다</h1>\r\n<p>둘째 줄 똠방각하</p>\r\n</body></html>\r\n'
+    for name, raw in (("cp949.html", page.encode("cp949")), ("bom.html", codecs.BOM_UTF8 + page.encode())):
+        doc = _upload(client, name, raw)
+        got = client.get(f"/docs/{doc}/source").json()
+        assert "\r" not in got["text"] and got["v"] == 0
+        r = client.post(
+            f"/docs/{doc}/source",
+            json={"base": 0, "text": got["text"].replace("제목입니다", "새 제목")},
+            headers=ORIGIN,
+        )
+        assert r.json() == {"changed": True, "v": 1}
+        expect = page.replace("제목입니다", "새 제목")
+        assert client.get(f"/docs/{doc}/download").content == (
+            expect.encode("cp949") if name.startswith("cp949") else codecs.BOM_UTF8 + expect.encode()
+        )
+        same = client.post(
+            f"/docs/{doc}/source",
+            json={"base": 1, "text": client.get(f"/docs/{doc}/source").json()["text"]},
+            headers=ORIGIN,
+        )
+        assert same.json() == {"changed": False, "v": 1}
+        stale = client.post(f"/docs/{doc}/source", json={"base": 0, "text": "x"}, headers=ORIGIN)
+        assert stale.status_code == 409
+    events = client.get(f"/docs/{doc}/events?once=1").json()["events"]
+    assert any(e["type"] == "edit" and "HTML 소스에서" in e["what"] for e in events)  # Claude hears of it
+
+
+def test_html_tab_warns_when_tag_pairs_break_and_applies_when_confirmed(client):
+    doc = _upload(client, "slides.html", (FIX / "slides.html").read_bytes())
+    text = client.get(f"/docs/{doc}/source").json()["text"].replace("<h2>잘한 점</h2>", "<h2>잘한 점")
+    r = client.post(f"/docs/{doc}/source", json={"base": 0, "text": text}, headers=ORIGIN)
+    assert r.status_code == 409 and "짝" in r.json()["warn"]
+    assert client.get(f"/docs/{doc}/state").json()["v"] == 0
+    r = client.post(f"/docs/{doc}/source", json={"base": 0, "text": text, "force": True}, headers=ORIGIN)
+    assert r.json()["changed"] is True
+
+
+def test_html_tab_gives_the_picked_elements_lines(client):
+    src = (FIX / "slides.html").read_text(encoding="utf-8")
+    doc = _upload(client, "slides.html", src.encode())
+    k, e = next(
+        (k, e)
+        for k, e in enumerate(htmldoc.elements(src))
+        if e.tag == "section" and 'id="s3"' in src[e.start : e.end]
+    )
+    assert client.get(f"/docs/{doc}/source", params={"k": k, "key": e.key}).json()["lines"] == [36, 44]

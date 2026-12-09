@@ -18,6 +18,7 @@ usage: uv run python scripts/ui_check.py --out .harness/evidence/S10 [--no-claud
 import argparse
 import io
 import json
+import re
 import shutil
 import socket
 import subprocess
@@ -32,6 +33,7 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 CARD = ROOT / "tests" / "fixtures" / "cardnews.html"
+SLIDES_FILE = ROOT / "tests" / "fixtures" / "slides.html"
 PNG_RED = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x10\x00\x00\x00\x10\x08\x02\x00\x00\x00\x90\x91h6\x00\x00\x00"
     b"\x19IDATx\x9cc\xf8\xcf\xc0\x80\x17\x8c\x8aF\x05\xa3\x82QA\x02\x00\x0b^\x03\xfd\x8b\x82\x9e\x8a\x00\x00\x00\x00IEND\xaeB`\x82"
@@ -218,7 +220,7 @@ def main() -> int:
                         if (document.querySelector('.ev.reply.live')) window.__sawLive = true; })
                         .observe(document.querySelector('[data-log]'), {subtree: true, childList: true, attributes: true, characterData: true}); }"""
                 )
-                page.fill("textarea", "3번째 장 제목의 '늘었습니다'를 '올랐습니다'로 바꿔줘.")
+                page.fill("#ask-text", "3번째 장 제목의 '늘었습니다'를 '올랐습니다'로 바꿔줘.")
                 page.keyboard.press("Enter")
                 expect(page.locator("[data-stop]")).to_be_visible(timeout=5000)
                 expect(page.locator("[data-ver]")).to_have_text("판 1", timeout=180000)
@@ -241,7 +243,7 @@ def main() -> int:
                 v_hand = 1
 
             # ── C ─────────────────────────────────────────────────────
-            page.check("[data-edit-mode]")
+            page.click('[data-tab="edit"]')
             frame = page.locator("iframe[data-frame]").content_frame
             title = frame.locator("h2", has_text="야간 개장을")
             title.dblclick()
@@ -443,7 +445,7 @@ def main() -> int:
             page.wait_for_timeout(
                 2500
             )  # the page keeps where the person is, then the next redraw starts there
-            page.check("[data-edit-mode]")
+            page.click('[data-tab="edit"]')
             frame.locator("p", has_text="여기를 고칩니다").dblclick()
             page.keyboard.press("Control+End")
             page.keyboard.type(" (고침)")
@@ -468,6 +470,15 @@ def main() -> int:
                 str(positions),
             )
             check("E: and in the view mode it saved", all(p[1] == "swipe" for p in positions), str(positions))
+            page.click('[data-tab="html"]')
+            expect(page.locator("[data-source-text]")).to_be_visible()
+            page.click('[data-tab="edit"]')
+            page.wait_for_timeout(800)
+            f = next(fr for fr in page.frames if "/view/" in fr.url)
+            check(
+                "S15: switching tabs keeps the card being viewed",
+                f.evaluate("() => document.getElementById('pos').textContent") == "5 / 6",
+            )
             page.screenshot(path=str(out / "E1-swipe-restored.png"))
 
             # ── F ─────────────────────────────────────────────────────
@@ -497,7 +508,7 @@ def main() -> int:
             # put a new picture after the title (그림 넣기)
             red = Path(data) / "red2.png"
             red.write_bytes(PNG_RED)
-            page.check("[data-edit-mode]")
+            page.click('[data-tab="edit"]')
             frame = page.locator("iframe[data-frame]").content_frame
             frame.locator("h1").click()
             expect(page.locator('[data-op="insert"]')).to_be_enabled()
@@ -589,8 +600,10 @@ def main() -> int:
             hidden_doc = page.url.rsplit("/", 1)[1]
             page.wait_for_timeout(3000)
             frame = page.locator("iframe[data-frame]").content_frame
+            page.click('[data-tab="view"]')  # the deck's own buttons work in 미리보기 (in 편집 a click picks)
             frame.locator("#next").click()
             frame.locator("#next").click()
+            page.click('[data-tab="edit"]')  # back to 편집: the same slide stays shown
             expect(page.locator("[data-overflow]")).to_be_visible(timeout=8000)
             note = page.locator("[data-overflow]").inner_text()
             check("H: in a one-slide-at-a-time deck the slide is named once shown", "3번째 장" in note, note)
@@ -602,6 +615,112 @@ def main() -> int:
             check("H: (state readable)", meta_check == 0)
             page.screenshot(path=str(out / "H2-hidden-slide3.png"))
 
+            # ── B2 (with Claude): typing that was never saved goes in before a request is sent ──
+            if not args.no_claude:
+                page.goto(base + "/")
+                page.set_input_files("input[type=file]", str(SLIDES_FILE))
+                page.wait_for_url("**/docs/*")
+                doc_b2 = page.url.rsplit("/", 1)[1]
+                frame = page.locator("iframe[data-frame]").content_frame
+                frame.locator("#s6 p").dblclick()
+                expect(frame.locator(".hpe-editing")).to_be_visible()
+                page.keyboard.press("End")
+                page.keyboard.type(" (사내 메신저)")
+                page.fill("#ask-text", "슬라이드는 모두 몇 장이야? 고치지 말고 답만 해 줘.")
+                page.keyboard.press("Enter")
+                expect(page.locator("[data-send]")).to_be_enabled(timeout=180000)
+                page.wait_for_timeout(1000)
+                evs = page.evaluate(
+                    "async (doc) => (await (await fetch(`/docs/${doc}/events?once=1`)).json()).events", doc_b2
+                )
+                kinds = [e["type"] for e in evs]
+                got = page.evaluate("async (doc) => (await fetch(`/docs/${doc}/download`)).text()", doc_b2)
+                check(
+                    "S15: unsaved typing is saved before the request is sent",
+                    "#product-retro 채널로 (사내 메신저)" in got
+                    and "edit" in kinds
+                    and kinds.index("edit") < kinds.index("user"),
+                    str(kinds),
+                )
+
+            # ── T: tabs, the HTML tab, and typing that was never saved ────
+            page.goto(base + "/")
+            page.set_input_files("input[type=file]", str(SLIDES_FILE))
+            page.wait_for_url("**/docs/*")
+            doc_t = page.url.rsplit("/", 1)[1]
+            frame = page.locator("iframe[data-frame]").content_frame
+            expect(frame.locator("#s3 h2")).to_be_visible()
+            frame.locator("#s3 h2").click()  # 편집 is on by default: a click picks
+            expect(page.locator("[data-picked]")).to_be_visible()
+            page.click('[data-tab="html"]')
+            expect(page.locator("[data-source-text]")).to_be_visible()
+            page.wait_for_timeout(500)
+            sel = page.evaluate(
+                "() => { const t = document.querySelector('[data-source-text]'); return t.value.slice(t.selectionStart, t.selectionEnd); }"
+            )
+            check(
+                "S15: the HTML tab selects the picked element's source",
+                sel.strip() == "<h2>잘한 점</h2>",
+                sel[:80],
+            )
+            text = page.locator("[data-source-text]").input_value()
+            page.locator("[data-source-text]").fill(
+                text.replace(
+                    "<li>검색 응답 시간을 절반으로 줄였다</li>", "<li>검색 응답 시간을 3분의 1로 줄였다</li>"
+                )
+            )
+            page.click("[data-source-apply]")
+            expect(page.locator("[data-source-note]")).to_contain_text("적용했습니다", timeout=10000)
+            page.click('[data-tab="edit"]')
+            frame = page.locator("iframe[data-frame]").content_frame
+            expect(frame.locator("li", has_text="3분의 1로")).to_be_visible(timeout=10000)
+            check("S15: an edit applied in the HTML tab shows in 편집", True)
+            got = page.evaluate("async (doc) => (await fetch(`/docs/${doc}/download`)).text()", doc_t)
+            check(
+                "S15: only that line changed in the file",
+                got
+                == SLIDES_FILE.read_text(encoding="utf-8").replace(
+                    "검색 응답 시간을 절반으로 줄였다", "검색 응답 시간을 3분의 1로 줄였다"
+                ),
+            )
+            # changed in the HTML tab and not applied: leaving the tab applies it (Froala/CKEditor do the same)
+            page.click('[data-tab="html"]')
+            expect(page.locator("[data-source-text]")).to_be_visible()
+            page.wait_for_timeout(500)
+            text = page.locator("[data-source-text]").input_value()
+            page.locator("[data-source-text]").fill(
+                text.replace("<li>B2B 요금제 시범 운영</li>", "<li>B2B 요금제 정식 운영</li>")
+            )
+            page.click('[data-tab="edit"]')
+            frame = page.locator("iframe[data-frame]").content_frame
+            expect(frame.locator("li", has_text="정식 운영")).to_be_visible(timeout=10000)
+            check("S15: leaving the HTML tab applies what was changed there", True)
+            # typed and not saved: (a) download, (c) HTML tab — (b) send is checked in B2 with Claude
+            frame.locator("#s5 h2").dblclick()
+            expect(frame.locator(".hpe-editing")).to_be_visible()
+            page.keyboard.press("End")
+            page.keyboard.type(" 초안")
+            with page.expect_download() as dl:
+                page.click("[data-download]")
+            check(
+                "S15: unsaved typing is in the download",
+                "2027 상반기 계획 초안" in Path(dl.value.path()).read_text(encoding="utf-8"),
+            )
+            frame = page.locator("iframe[data-frame]").content_frame
+            frame.locator("#s6 h1").dblclick()
+            expect(frame.locator(".hpe-editing")).to_be_visible()
+            page.keyboard.press("End")
+            page.keyboard.type("!")
+            page.click('[data-tab="html"]')
+            expect(page.locator("[data-source-text]")).to_have_value(re.compile("감사합니다!"), timeout=10000)
+            check("S15: unsaved typing is in the HTML tab", True)
+            # 미리보기: the page's own click works (in 편집 a click only picks)
+            page.click('[data-tab="view"]')
+            frame = page.locator("iframe[data-frame]").content_frame
+            frame.locator("#s3").click()
+            check("S15: 미리보기 shows no editing marks", frame.locator(".hpe-sel").count() == 0)
+            page.screenshot(path=str(out / "T1-tabs.png"))
+
             # ── G (only with --real-deck) ─────────────────────────────
             if args.real_deck:
                 page.goto(base + "/")
@@ -611,6 +730,7 @@ def main() -> int:
                 frame = page.locator("iframe[data-frame]").content_frame
                 expect(frame.locator("section.card").first).to_be_visible()
                 page.wait_for_timeout(1500)
+                page.click('[data-tab="view"]')  # 미리보기: the deck's own buttons and keys work
                 if frame.locator(".viewtog").inner_text().strip() == "넘겨보기":
                     frame.locator(".viewtog").click()  # the kit's own button: one card at a time
                 page.wait_for_timeout(800)

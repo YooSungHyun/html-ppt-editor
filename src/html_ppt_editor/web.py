@@ -194,6 +194,45 @@ def create_app(
             publish_version(doc_id, meta, "user")
         return (meta, changed), None
 
+    # ── the HTML tab ──
+    @app.get("/docs/{doc_id}/source")
+    def get_source(doc_id: str, k: int | None = None, key: str = ""):
+        meta = store.get(doc_id)
+        text = store.current(doc_id, meta)
+        lines = htmldoc.element_lines(text, k, key) if k is not None and key else None
+        return {"v": store.version(meta), "text": htmldoc.source_view(text), "lines": lines}
+
+    @app.post("/docs/{doc_id}/source")
+    async def put_source(doc_id: str, request: Request):
+        body = await request.json()
+        base, new_text, force = body.get("base"), body.get("text"), bool(body.get("force"))
+        if not isinstance(base, int) or not isinstance(new_text, str):
+            return fail("소스가 올바르지 않습니다.")
+        if len(new_text) > files.HTML_MAX:
+            return fail("소스가 너무 깁니다.")
+        warned: dict = {}
+
+        def change(text: str):
+            meta = store.get(doc_id)
+            if store.version(meta) != base:
+                raise htmldoc.StaleError(
+                    "그 사이 문서가 바뀌었습니다 — HTML 탭을 다시 열어 주세요(고친 것은 복사해 두세요)."
+                )
+            out, said = htmldoc.apply_source(text, new_text)
+            worse = htmldoc.structure_problems(out) - htmldoc.structure_problems(text)
+            if worse and not force:
+                warned["text"] = "태그의 짝이 맞지 않게 됩니다: " + ", ".join(list(worse)[:4])
+                return text, []
+            return out, ["HTML 소스에서 " + ", ".join(said)[:200]] if said else []
+
+        done, error = human_change(doc_id, change)
+        if error:
+            return error
+        if warned:
+            return JSONResponse({"warn": warned["text"]}, status_code=409)
+        meta, changed = done
+        return {"changed": changed, "v": store.version(meta)}
+
     @app.post("/docs/{doc_id}/patch")
     async def patch_fragment(doc_id: str, request: Request):
         body = await request.json()
@@ -214,7 +253,13 @@ def create_app(
         if error:
             return error
         meta, changed = done
-        return {"changed": changed, "v": store.version(meta)}
+        result = {"changed": changed, "v": store.version(meta)}
+        k = body.get("k")
+        if isinstance(k, int) and changed:  # the picked element (typed into): same place, new fingerprint
+            found = htmldoc.elements(store.current(doc_id, meta))
+            if 0 <= k < len(found):
+                result["picked_key"] = found[k].key
+        return result
 
     @app.post("/docs/{doc_id}/element")
     async def element_op(doc_id: str, request: Request):

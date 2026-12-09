@@ -11,7 +11,7 @@
   var frame = $("[data-frame]");
   var logBox = $("[data-log]");
   var hint = $("[data-hint]");
-  var editBox = $("[data-edit-mode]");
+  var tab = "edit"; // 편집 · HTML · 미리보기
   var form = $("[data-ask]");
   var text = form.querySelector("textarea");
   var modelBox = $("[data-model]");
@@ -194,6 +194,10 @@
     if (can) setCan(can);
     if (v == null) return;
     latestV = v;
+    if (tab === "html" && sourceV !== null && v !== sourceV) {
+      if (!sourceDirty) loadSource();
+      else sourceNote.textContent = "그 사이 문서가 바뀌었습니다(판 " + v + ") — 지금 적용하면 거절됩니다. 고친 것을 복사해 두고 다시 불러오세요.";
+    }
     if (v !== frameV && !typing) redraw(false); // while typing, it is drawn when the typing ends
   }
   function setLabel(v, bump) {
@@ -233,7 +237,7 @@
         frameV = m.v; // what is really on screen
         setLabel(m.v, false);
       }
-      toFrame({ kind: "mode", on: editBox.checked });
+      toFrame({ kind: "mode", on: tab === "edit" });
       if (reselect != null) {
         toFrame({ kind: "select", k: reselect, reveal: true });
         reselect = null;
@@ -244,13 +248,23 @@
       setOpsBusy(false);
     } else if (m.kind === "editing") {
       typing = !!m.on;
-      if (!typing && latestV !== frameV) redraw(false);
+      if (!typing) {
+        flushed();
+        if (latestV !== frameV) redraw(false);
+      }
+    } else if (m.kind === "flushed") {
+      if (!saving) flushed();
     } else if (m.kind === "patch") {
       typing = false; // the saved text makes a newer version, which is drawn when it comes
       if (typeof m.n !== "number" || typeof m.old !== "string" || typeof m.new !== "string") return;
-      post("/patch", { n: m.n, old: m.old, new: m.new })
-        .then(function (d) { if (!d.changed) redraw(true); })
-        .catch(function (err) { flash(err.message); redraw(true); });
+      saving = post("/patch", { n: m.n, old: m.old, new: m.new, k: picked ? picked.k : null })
+        .then(function (d) {
+          if (picked && d.picked_key) Object.assign(picked, { key: d.picked_key, v: d.v }); // typed in: same element, new fingerprint
+          if (picked) reselect = picked.k;
+          if (!d.changed) redraw(true);
+        })
+        .catch(function (err) { flash(err.message); redraw(true); })
+        .finally(function () { saving = null; flushed(); });
     } else if (m.kind === "report") {
       var over = Array.isArray(m.overflow) ? m.overflow.slice(0, 60) : [];
       showOverflow(over);
@@ -262,9 +276,127 @@
       viewTimer = setTimeout(saveView, 1500);
     }
   });
-  editBox.addEventListener("change", function () {
-    toFrame({ kind: "mode", on: editBox.checked });
-    $(".stage").classList.toggle("editing", editBox.checked);
+  // ── saving what is being typed before anything else ──────────────
+  // The preview keeps a text open while the person uses the toolbar or the chat; before the page does anything
+  // with the document (download, send, tabs, undo, an operation) it asks the preview to save and waits for it.
+  var saving = null;
+  var waiters = [];
+  function flushed() {
+    var w = waiters;
+    waiters = [];
+    w.forEach(function (fn) { fn(); });
+  }
+  function flushTyping() {
+    if (!typing && !saving) return Promise.resolve();
+    return new Promise(function (resolve) {
+      waiters.push(resolve);
+      if (typing) toFrame({ kind: "flush" });
+      setTimeout(flushed, 4000); // never hang the page on a preview that does not answer
+    });
+  }
+  function flush() {
+    // before anything that touches or takes the document: save what is typed in the preview, and apply what was
+    // changed in the HTML tab (as Froala and CKEditor do when their code view is left). If the HTML tab cannot be
+    // applied (the document moved on, or the person declines a warning) the action does not happen.
+    return flushTyping().then(function () {
+      if (!sourceDirty) return;
+      return applySourceNow().then(function (ok) {
+        if (!ok) throw new Error("HTML 탭에서 고친 것을 적용하지 못해 멈췄습니다 — HTML 탭에서 확인해 주세요.");
+      });
+    });
+  }
+
+  // ── tabs: 편집 · HTML · 미리보기 ────────────────────────────────────
+  var sourceBox = $("[data-source]");
+  var sourceText = $("[data-source-text]");
+  var sourceLines = $("[data-source-lines]");
+  var sourceNote = $("[data-source-note]");
+  var sourceV = null;
+  var sourceDirty = false;
+  var NOTE = sourceNote.textContent;
+  function showTab(name) {
+    if (name === tab) return;
+    flush().then(function () {
+      tab = name;
+      document.querySelectorAll("[data-tab]").forEach(function (b) {
+        b.setAttribute("aria-selected", String(b.getAttribute("data-tab") === name));
+      });
+      var html = name === "html";
+      frame.hidden = html;
+      sourceBox.hidden = !html;
+      $(".stage").classList.toggle("editing", name === "edit");
+      toFrame({ kind: "mode", on: name === "edit" });
+      if (html) loadSource();
+    }).catch(function (err) { flash(err.message); });
+  }
+  document.querySelectorAll("[data-tab]").forEach(function (b) {
+    b.addEventListener("click", function () { showTab(b.getAttribute("data-tab")); });
+  });
+  function numberLines() {
+    var n = sourceText.value.split("\n").length;
+    var out = [];
+    for (var i = 1; i <= n; i++) out.push(i);
+    sourceLines.textContent = out.join("\n");
+  }
+  function loadSource() {
+    var q = picked ? "?k=" + picked.k + "&key=" + encodeURIComponent(picked.key) : "";
+    return fetch(base + "/source" + q).then(function (r) { return r.json(); }).then(function (d) {
+      sourceV = d.v;
+      sourceDirty = false;
+      sourceText.value = d.text;
+      sourceNote.textContent = NOTE;
+      numberLines();
+      if (d.lines) selectLines(d.lines[0], d.lines[1]);
+    });
+  }
+  function selectLines(a, b) {
+    // the picked element in the source (Namo: what is selected in 편집 is selected in HTML)
+    var lines = sourceText.value.split("\n");
+    var start = 0;
+    for (var i = 0; i < a - 1; i++) start += lines[i].length + 1;
+    var end = start;
+    for (var j = a - 1; j < b; j++) end += lines[j].length + 1;
+    sourceText.focus();
+    sourceText.setSelectionRange(start, Math.max(start, end - 1));
+    var lineHeight = parseFloat(getComputedStyle(sourceText).lineHeight) || 18;
+    sourceText.scrollTop = Math.max(0, (a - 4) * lineHeight);
+  }
+  sourceText.addEventListener("input", function () {
+    sourceDirty = true;
+    numberLines();
+  });
+  sourceText.addEventListener("scroll", function () { sourceLines.scrollTop = sourceText.scrollTop; });
+  $("[data-source-reload]").addEventListener("click", function () {
+    if (sourceDirty && !confirm("고친 소스를 버리고 지금 판을 다시 불러올까요?")) return;
+    loadSource();
+  });
+  function applySourceNow(force) {
+    // → true when applied (or nothing to apply), false when it was not
+    return fetch(base + "/source", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ base: sourceV, text: sourceText.value, force: !!force }),
+    }).then(function (r) {
+      return r.json().then(function (d) {
+        if (r.status === 409 && d.warn) {
+          if (confirm(d.warn + "\n그래도 적용할까요?")) return applySourceNow(true);
+          return false;
+        }
+        if (!r.ok) {
+          sourceNote.textContent = d.error || "적용하지 못했습니다.";
+          flash(d.error || "HTML 탭에서 고친 것을 적용하지 못했습니다.");
+          return false;
+        }
+        sourceDirty = false;
+        var done = d.changed ? "적용했습니다 — 판 " + d.v + "." : "바뀐 곳이 없습니다.";
+        sourceNote.textContent = done;
+        if (d.changed && tab === "html") return loadSource().then(function () { sourceNote.textContent = done; return true; });
+        return true;
+      });
+    });
+  }
+  $("[data-source-apply]").addEventListener("click", function () {
+    applySourceNow(false).catch(function (err) { flash(err.message); });
   });
 
   // ── the picked element ────────────────────────────────────────────
@@ -293,7 +425,8 @@
       }
       var target = picked;
       setOpsBusy(true); // until the next version is drawn and tells which element is picked there
-      post("/element", { k: target.k, key: target.key, op: op })
+      flush()
+        .then(function () { return post("/element", { k: picked.k, key: picked.key, op: op }); })
         .then(function (d) {
           if (op === "del") { setPicked(null); setOpsBusy(false); }
           else reselect = d.select;
@@ -312,7 +445,9 @@
       data.append("key", target.key);
       data.append("file", blob, file.name);
       setOpsBusy(true);
-      post(imageMode === "insert" ? "/insert-image" : "/image", data, true)
+      flush()
+        .then(function () { data.set("k", picked ? picked.k : target.k); data.set("key", picked ? picked.key : target.key); })
+        .then(function () { return post(imageMode === "insert" ? "/insert-image" : "/image", data, true); })
         .then(function (d) { reselect = imageMode === "insert" ? d.select : target.k; })
         .catch(function (err) { setOpsBusy(false); flash(err.message); });
     });
@@ -337,15 +472,22 @@
   }
 
   // ── buttons and the request box ───────────────────────────────────
-  $("[data-undo]").addEventListener("click", function () { post("/undo").catch(function (e) { flash(e.message); }); });
-  $("[data-redo]").addEventListener("click", function () { post("/redo").catch(function (e) { flash(e.message); }); });
+  $("[data-undo]").addEventListener("click", function () { flush().then(function () { return post("/undo"); }).catch(function (e) { flash(e.message); }); });
+  $("[data-redo]").addEventListener("click", function () { flush().then(function () { return post("/redo"); }).catch(function (e) { flash(e.message); }); });
+  $("[data-download]").addEventListener("click", function (ev) {
+    if (!typing && !saving && !sourceDirty) return; // nothing pending: the link downloads as it is
+    ev.preventDefault();
+    var href = this.href;
+    flush().then(function () { location.href = href; }).catch(function (err) { flash(err.message); });
+  });
   $("[data-stop]").addEventListener("click", function () { post("/stop").catch(function (e) { flash(e.message); }); });
   form.addEventListener("submit", function (ev) {
     ev.preventDefault();
     var body = text.value.trim();
     if (!body || running) return;
     setRunning(true);
-    post("/send", { text: body, model: modelBox.value, picked: picked ? { k: picked.k, key: picked.key } : null })
+    flush()
+      .then(function () { return post("/send", { text: body, model: modelBox.value, picked: picked ? { k: picked.k, key: picked.key } : null }); })
       .then(function () { text.value = ""; })
       .catch(function (err) { setRunning(false); flash(err.message); });
   });

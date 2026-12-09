@@ -966,3 +966,62 @@ def insert_image_after(
             new = src[: e.end] + tag + src[e.end :]
     did = f"<{e.tag}> '{plain(src[e.start : e.end], 40)}' 뒤에 그림 넣음"
     return new, did, _index_at(new, at)
+
+
+# ── the HTML tab: the source as text, and writing back only what changed ──
+# A browser's <textarea> gives its text back with LF line breaks only, and a person edits a few lines of a long
+# file. So the tab shows the folded source with LF, and applying compares lines: unchanged lines keep their exact
+# bytes (CR included), changed and new lines take the line break of the lines around them, and data: blobs come
+# back from their placeholders. Applying the same text changes nothing.
+def source_view(src: str) -> str:
+    return fold(src).view.replace("\r\n", "\n")
+
+
+def apply_source(src: str, text: str) -> tuple[str, list[str]]:
+    """The HTML tab's text (as source_view showed it, then edited) → (new source, what changed). Raises EditError
+    for a placeholder that was changed or invented."""
+    import difflib
+
+    folded = fold(src)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    unfold(text, folded)  # every placeholder must be one fold() made (raises otherwise)
+    old_lines = folded.view.replace("\r\n", "\n").split("\n")
+    src_lines = src.split("\n")  # a CRLF line keeps its "\r" at the end here
+    new_lines = text.split("\n")
+    if len(src_lines) != len(old_lines):  # cannot happen: folding never adds or removes a line break
+        raise EditError("소스를 줄로 맞추지 못했습니다.")
+    crlf = sum(1 for line in src_lines[:-1] if line.endswith("\r")) > (len(src_lines) - 1) / 2
+
+    def back(line: str) -> str:
+        return PLACEHOLDER.sub(lambda m: folded.blobs[int(m.group(1))], line)
+
+    out: list[str] = []
+    said: list[str] = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+        None, old_lines, new_lines, autojunk=False
+    ).get_opcodes():
+        if tag == "equal":
+            out.extend(src_lines[i1:i2])
+            continue
+        near = src_lines[i1] if i1 < len(src_lines) - 1 else (src_lines[i1 - 1] if i1 > 0 else "")
+        cr = "\r" if (near.endswith("\r") if near else crlf) else ""
+        for k, line in enumerate(new_lines[j1:j2]):
+            last = j1 + k == len(new_lines) - 1
+            out.append(back(line) + ("" if last else cr))
+        if i2 > i1 and j2 > j1:
+            said.append(f"{i1 + 1}–{i2}줄을 고침" if i2 - i1 > 1 else f"{i1 + 1}줄을 고침")
+        elif j2 > j1:
+            said.append(f"{i1}줄 뒤에 {j2 - j1}줄 넣음")
+        else:
+            said.append(f"{i1 + 1}–{i2}줄 지움" if i2 - i1 > 1 else f"{i1 + 1}줄 지움")
+    new = "\n".join(out)
+    return (src, []) if new == src else (new, said)
+
+
+def element_lines(src: str, k: int, key: str) -> tuple[int, int] | None:
+    """The lines (1-based, inclusive) of picked element k, for selecting it in the HTML tab; None if it moved."""
+    try:
+        e = locate_element(src, k, key)
+    except StaleError:
+        return None
+    return line_of(src, e.start), line_of(src, e.end)
