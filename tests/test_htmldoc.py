@@ -821,3 +821,27 @@ def test_table_ops_refuse_merged_cells_and_the_last_row_or_column():
         htmldoc.table_op(
             "<body><p>x</p></body>", 0, htmldoc.elements("<body><p>x</p></body>")[0].key, "row_below"
         )
+
+
+def test_the_browsers_font_marks_are_written_as_spans_and_a_second_format_keeps():
+    # colour then bold on the same word: the browser leaves <font color><b>…</b></font> (the page no longer rewrites
+    # it, so the selection survives for the second button) — written as a span with the bold inside
+    src = "<style>@font-face{font-family:'Pretendard'}</style><body><p>제품팀 2월</p></body>"
+    k, e = _el(src, "p")
+    out, _ = htmldoc.patch_block(src, k, e.key, '제품팀 <font color="#00aa00"><b>2월</b></font>')
+    assert "<p>제품팀 <span style=\"color: #00aa00\"><b>2월</b></span></p>" in out
+    out, _ = htmldoc.patch_block(src, k, e.key, '<font style="font-size: 1.25em;"><i>제품팀</i></font> <font face="Pretendard">2월</font>')
+    assert '<span style="font-size: 1.25em"><i>제품팀</i></span> <span style="font-family: Pretendard">2월</span>' in out
+    out, _ = htmldoc.patch_block(src, k, e.key, '<font style="">제품팀</font> 2월')  # a size taken off: nothing left
+    assert "<p>제품팀 2월</p>" in out
+
+
+def test_typing_keeps_the_sources_entity_spelling():
+    src = "<body><p>A&nbsp;B &copy; 2026&#8203;</p></body>"
+    k, e = _el(src, "p")
+    out, _ = htmldoc.patch_block(src, k, e.key, "A\xa0B © 2026​!")
+    assert "<p>A&nbsp;B &copy; 2026&#8203;!</p>" in out
+    plain_src = "<body><p>가</p></body>"
+    k, e = _el(plain_src, "p")
+    out, _ = htmldoc.patch_block(plain_src, k, e.key, "가\xa0나")  # a browser's no-break space: visible as &nbsp;
+    assert "<p>가&nbsp;나</p>" in out

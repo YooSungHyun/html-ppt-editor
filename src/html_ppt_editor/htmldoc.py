@@ -558,6 +558,12 @@ def clean_fragment(new: str, old: str, fonts: set[str] | None = None) -> str:
         if tag == "span" and set(given) <= {"style"}:
             props = clean_style(given.get("style") or "", fonts)
             return f'<span style="{html.escape(_style_text(props), quote=True)}">' if props else None
+        if tag == "font":  # what the browser's colour / size / typeface commands make: written as a <span style>
+            parts = [f"color: {given['color']}"] if given.get("color") else []
+            if given.get("face"):
+                parts.append(f"font-family: {given['face']}")
+            props = clean_style("; ".join([*parts, given.get("style") or ""]), fonts)
+            return f'<span style="{html.escape(_style_text(props), quote=True)}">' if props else None
         if tag == "a" and set(given) <= {"href"}:
             href = safe_href(given.get("href") or "")
             return f'<a href="{html.escape(href, quote=True)}">' if href else None
@@ -565,9 +571,25 @@ def clean_fragment(new: str, old: str, fonts: set[str] | None = None) -> str:
             return f"<{_FORMAT[tag]}>"
         return None
 
+    # characters the fragment spelled as entities (&nbsp; &copy; &#8203; …) keep that spelling; a no-break space is
+    # written as &nbsp; unless the source had it as a bare character
+    spelled: dict[str, str] = {}
+    for ent in re.findall(r"&(?:#\d+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);", old):
+        ch = html.unescape(ent)
+        if len(ch) == 1 and ch not in "&<>":
+            spelled.setdefault(ch, ent)
+    if "\xa0" not in old:
+        spelled.setdefault("\xa0", "&nbsp;")
+
+    def text_out(t: str) -> str:
+        t = html.escape(t, quote=False)
+        for ch, ent in spelled.items():
+            t = t.replace(ch, ent)
+        return t
+
     for e in _Events(new).events:
         if e[0] == "text":
-            out.append(html.escape(e[1], quote=False))
+            out.append(text_out(e[1]))
         elif e[0] == "start":
             tag = e[1]
             if tag == "br":
@@ -581,16 +603,8 @@ def clean_fragment(new: str, old: str, fonts: set[str] | None = None) -> str:
             if written is not None:
                 out.append(written)
             if tag not in VOID:
-                stack.append(
-                    (
-                        tag,
-                        None
-                        if written is None
-                        else (
-                            _FORMAT.get(tag, tag) if written.startswith(f"<{_FORMAT.get(tag, tag)}>") else tag
-                        ),
-                    )
-                )
+                name = re.match(r"<([A-Za-z][\w-]*)", written) if written is not None else None
+                stack.append((tag, name.group(1).lower() if name else None))  # closed by the name it was written as
         else:
             tag = e[1]
             if any(t == tag for t, _ in stack):

@@ -237,8 +237,18 @@ def main() -> int:
                     page.locator(".ev.version").last.inner_text().split(" 바뀐 곳")[0] == "판 1",
                     page.locator(".ev.version").last.inner_text(),
                 )
+                page.evaluate(  # a long chat: more lines than the panel holds (as after a few turns)
+                    """() => { const log = document.querySelector('[data-log]'); for (let i = 0; i < 40; i++) {
+                    const p = document.createElement('p'); p.className = 'ev note'; p.textContent = '(긴 대화 ' + i + ')'; log.appendChild(p); } }"""
+                )
                 page.locator(".diff-toggle").last.click()  # 바뀐 곳 보기
                 expect(page.locator(".diff").last).to_be_visible()
+                box = page.locator(".diff").last.evaluate("d => [d.clientHeight, d.scrollHeight]")
+                check(
+                    "V2f-B3: in a long chat the 바뀐 곳 box opens to its full height",
+                    box[0] >= box[1] - 1 and box[0] > 30,
+                    str(box),
+                )
                 check(
                     "S20: 바뀐 곳 보기 shows the old and the new title line",
                     "늘었습니다"
@@ -1370,6 +1380,97 @@ def main() -> int:
                 == with_col.replace("<th>매출</th>", "")
                 .replace("<td>120</td>", "")
                 .replace("<tr><td></td><td></td><td></td></tr>", "<tr><td></td><td></td></tr>"),
+            )
+
+            # ── W: a version made elsewhere while the person types (V2f B1), two formats in a row (B2) ──
+            doc_w, frame = upload(SLIDES_FILE)
+            frame.locator("#s6 p").click()
+            page.keyboard.press("End")
+            page.keyboard.type(" 하나")
+            now = source(doc_w)
+            k1, e1 = next(
+                (k, e)
+                for k, e in enumerate(hd.elements(now))
+                if e.tag == "p" and "제품팀" in now[e.start : e.end]
+            )
+            page.evaluate(  # another tab saves an edit elsewhere
+                "async ([doc, k, key]) => fetch(`/docs/${doc}/block`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({k, key, new: '제품팀 · 2026년 12월 (B)'})})",
+                [doc_w, k1, e1.key],
+            )
+            page.wait_for_timeout(500)
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(300)  # a person pauses after Enter
+            page.keyboard.type("둘째 줄")
+            page.wait_for_timeout(1000)
+            page.keyboard.type(" 끝")
+            waiting = page.locator("[data-toolbar-note]").inner_text()
+            frame.locator("#s5 li").first.click()  # another text: the typing goes on there
+            page.wait_for_timeout(600)
+            page.keyboard.press("End")
+            page.keyboard.type(" (계속)")
+            frame.locator("#s5").click(position={"x": 6, "y": 6})  # the slide itself: the text closes
+            got = wait_source(doc_w, lambda t: "(계속)" in t, "W1")
+            check(
+                "V2f-B1: typing goes on through Enter, a pause and another text while a version from elsewhere waits",
+                "<p>질문은 #product-retro 채널로 하나</p>\n  <p>둘째 줄 끝</p>" in got
+                and "추천 기능 정식 출시 (계속)" in got
+                and "제품팀 · 2026년 12월 (B)" in got,
+                got[got.find('<section class="slide" id="s6"') :][:300],
+            )
+            check("V2f-B1: meanwhile the toolbar says a new version is waiting", "새 판" in waiting, waiting)
+            frame = page.locator("iframe[data-frame]").content_frame
+            expect(frame.locator("p", has_text="(B)")).to_be_visible(timeout=5000)
+            check(
+                "V2f-B1: when the text closes, the waiting version is drawn",
+                page.locator("[data-ver]").inner_text() == f"판 {server_label(doc_w)}",
+            )
+            # keys typed right after 삽입 → 새 문단, while the preview draws it
+            page.wait_for_timeout(800)
+            frame.locator("#s2 h2").click()
+            page.click("[data-insert] summary")
+            page.click('[data-ins="p"]')
+            page.keyboard.type("바로 씀")  # no waiting at all
+            frame = page.locator("iframe[data-frame]").content_frame
+            expect(frame.locator("p.hpe-editing")).to_be_visible(timeout=10000)
+            page.wait_for_timeout(300)
+            page.click('[data-cmd="save"]')
+            got = wait_source(doc_w, lambda t: "바로 씀" in t, "W2")
+            check(
+                "V2f-B1: keys typed right after 삽입 land in the new paragraph",
+                "<h2>핵심 지표</h2>\n  <p>바로 씀</p>" in got,
+                got[got.find("핵심 지표") :][:80],
+            )
+            # two formats in a row on the same words
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(1200)
+            frame.locator("#s1 p").click()
+            expect(frame.locator(".hpe-editing")).to_be_visible()
+            # (a person's next selection cannot overtake a toolbar command; the check's scripted selection can, so it
+            # waits as a hand would between steps)
+            select_text("2026년")
+            page.locator('input[data-cmd="foreColor"]').fill("#00aa00")
+            page.wait_for_timeout(200)
+            page.click('[data-cmd="bold"]')
+            page.wait_for_timeout(200)
+            select_text("12월")
+            page.select_option('[data-cmd="fontSize"]', "1.25em")
+            page.wait_for_timeout(200)
+            page.click('[data-cmd="bold"]')
+            page.wait_for_timeout(200)
+            select_text("제품팀")
+            page.select_option('[data-cmd="fontName"]', "Pretendard")
+            page.wait_for_timeout(200)
+            page.click('[data-cmd="italic"]')
+            page.wait_for_timeout(200)
+            page.click('[data-cmd="save"]')
+            got = wait_source(doc_w, lambda t: "#00aa00" in t, "W3")
+            line = next((ln for ln in got.splitlines() if "#00aa00" in ln), "")
+            check(
+                "V2f-B2: colour then bold, size then bold, typeface then italic — both formats each time",
+                '<span style="color: #00aa00"><b>2026년</b></span>' in line
+                and '<span style="font-size: 1.25em"><b>12월</b></span>' in line
+                and '<span style="font-family: Pretendard"><i>제품팀</i></span>' in line,
+                line,
             )
 
             # ── G (only with --real-deck) ─────────────────────────────

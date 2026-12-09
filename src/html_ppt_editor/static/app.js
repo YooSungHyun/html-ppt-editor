@@ -28,7 +28,9 @@
   var view = null;
   var viewTimer = null;
   var frameDrawnV = S.v; // the version the preview was drawn from: its element numbers are that version's
-  var dirty = false; // typed in the preview and not saved yet, or a save on its way: a redraw waits
+  var dirty = false; // typed in the preview and not saved yet, or a save on its way: leaving asks first
+  var hold = false; // ... or a typing session is going on in the preview: a version made elsewhere waits to be drawn
+  var typeAhead = null; // keys typed on the page while the preview draws a block that will open for typing
   var frameOpen = false; // a text is open in the preview (the toolbar works on it)
   var mine = {}; // versions made from this page (typing, operations, the HTML tab)
   var foreign = false; // a version made elsewhere (Claude, undo, another tab) arrived since the element was picked
@@ -239,7 +241,8 @@
       else sourceNote.textContent = "그 사이 문서가 바뀌었습니다(판 " + v + ") — 지금 적용하면 거절됩니다. 고친 것을 복사해 두고 다시 불러오세요.";
     }
     if (!mine[v]) foreign = true;
-    if (v !== frameV && !dirty) redraw(false); // while something typed is unsaved, it is drawn when that is saved
+    if (v !== frameV && !hold) redraw(false); // while the person is typing, it is drawn when the text closes
+    showWaiting();
   }
   function setLabel(v, bump) {
     var label = $("[data-ver]");
@@ -283,10 +286,13 @@
       fillFonts(Array.isArray(m.fonts) ? m.fonts : []);
       frameOpen = !!m.open;
       dirty = !!m.dirty;
+      hold = !!m.hold || dirty;
       showToolbar();
       toFrame({ kind: "mode", on: tab === "edit" });
       if (reselect != null) {
-        toFrame({ kind: "select", k: reselect, key: reselectKey, reveal: true, type: reselectType && tab === "edit" });
+        var typing = reselectType && tab === "edit";
+        toFrame({ kind: "select", k: reselect, key: reselectKey, reveal: true, type: typing, text: typing ? takeTypeAhead() : "" });
+        typeAhead = null;
         reselect = null;
         reselectKey = null;
         reselectType = false;
@@ -304,7 +310,9 @@
       showToolbar();
     } else if (m.kind === "dirty") {
       dirty = !!m.on;
-      if (!dirty && latestV !== frameV) redraw(false);
+      hold = !!m.hold || dirty;
+      if (!hold && latestV !== frameV) redraw(false);
+      showWaiting();
     } else if (m.kind === "flushed") {
       flushed();
     } else if (m.kind === "write") {
@@ -312,12 +320,13 @@
     } else if (m.kind === "broken") {
       flash(String(m.error || "저장하지 못했습니다."));
       dirty = false;
+      hold = false;
       frameOpen = false;
       showToolbar();
       flushed();
       redraw(true);
     } else if (m.kind === "redraw") {
-      if (!dirty) redraw(true);
+      if (!hold) redraw(true);
     } else if (m.kind === "caret") {
       showCaret(m);
     } else if (m.kind === "hint") {
@@ -420,6 +429,35 @@
         toFrame({ kind: "written", id: m.id, ok: true, d: d });
       })
       .catch(function (err) { toFrame({ kind: "written", id: m.id, ok: false, error: err.message }); });
+  }
+
+  // a version made elsewhere waits while the person types: say so above the preview
+  function showWaiting() {
+    var waiting = hold && latestV !== frameV;
+    if (waiting) tbNote.textContent = "새 판(판 " + latestV + ")이 와 있습니다 — 이 글을 마치면(다른 곳을 누르거나 Esc) 보입니다.";
+    else if (/^새 판/.test(tbNote.textContent)) tbNote.textContent = frameOpen ? "" : tbNoteText;
+  }
+  // what is typed right after 삽입, while the preview draws the new block: an off-screen box on the page takes it
+  // (Hangul composition included), and it is typed into the block when the block opens
+  var aheadBox = $("[data-type-ahead]");
+  function startTypeAhead() {
+    aheadBox.value = "";
+    aheadBox.focus({ preventScroll: true });
+    typeAhead = { box: aheadBox, until: Date.now() + 10000 };
+    setTimeout(stopTypeAhead, 10000);
+  }
+  function stopTypeAhead() {
+    // the insert failed or took too long: the box lets go (what it held is not typed anywhere)
+    typeAhead = null;
+    aheadBox.value = "";
+    if (document.activeElement === aheadBox) aheadBox.blur();
+  }
+  function takeTypeAhead() {
+    if (!typeAhead || Date.now() > typeAhead.until) return "";
+    var t = aheadBox.value;
+    aheadBox.value = "";
+    aheadBox.blur();
+    return t;
   }
 
   // ── the formatting toolbar (서식 도구 모음) ─────────────────────────
@@ -723,6 +761,7 @@
         body.cols = Math.max(1, Math.min(12, parseInt($("[data-ins-cols]").value, 10) || 2));
       }
       $("[data-insert]").open = false;
+      if (what !== "hr") startTypeAhead();
       setOpsBusy(true);
       flush(true)
         .then(function () { return post("/insert", Object.assign({ k: picked.k, key: picked.key }, body)); })
@@ -731,7 +770,7 @@
           reselect = d.select;
           reselectType = what !== "hr";
         })
-        .catch(function (err) { setOpsBusy(false); flash(err.message); });
+        .catch(function (err) { stopTypeAhead(); setOpsBusy(false); flash(err.message); });
     });
   });
   document.querySelectorAll("[data-op]").forEach(function (b) {

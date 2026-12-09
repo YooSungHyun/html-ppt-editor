@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import time
+import warnings
 from collections.abc import Callable
 from pathlib import Path
 
@@ -456,11 +457,16 @@ class Agent:
 
     def options(self, doc_id: str, meta: dict, model: str, tools: list):
         from claude_agent_sdk import (
+            CanUseToolShadowedWarning,
             ClaudeAgentOptions,
             PermissionResultAllow,
             PermissionResultDeny,
             create_sdk_mcp_server,
         )
+
+        # our five tools are allowed up front and only_document_tools refuses everything else (a second fence): the
+        # SDK warns that the callback is not asked for the allowed ones — that is the point, so the warning is quiet
+        warnings.filterwarnings("ignore", category=CanUseToolShadowedWarning)
 
         async def only_document_tools(name, inp, context):
             if name in TOOL_NAMES:

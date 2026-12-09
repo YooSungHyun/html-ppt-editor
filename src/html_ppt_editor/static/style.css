@@ -197,7 +197,9 @@ body.editor { height: 100vh; display: flex; flex-direction: column; overflow: hi
 
 /* 바뀐 곳 보기 under Claude's versions */
 .diff-toggle { all: unset; margin-left: 6px; color: var(--blue-deep); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
-.diff { margin: 2px 0 10px; padding: 6px 8px; font: 12px/1.5 ui-monospace, "D2Coding", "Consolas", monospace; white-space: pre; overflow-x: auto; background: #f6f8fa; border: 1px solid var(--rule); border-radius: 4px; }
+.diff { flex-shrink: 0; /* (in the log's flex column a scrolling box would otherwise shrink to nothing) */ margin: 2px 0 10px; padding: 6px 8px; font: 12px/1.5 ui-monospace, "D2Coding", "Consolas", monospace; white-space: pre; overflow-x: auto; background: #f6f8fa; border: 1px solid var(--rule); border-radius: 4px; }
 .diff-at { color: var(--graphite); }
 .diff-old { color: #b42318; background: #fff1f0; }
 .diff-new { color: #1a7f37; background: #effbf1; }
+/* takes what is typed right after 삽입 until the new block opens (off-screen, never seen) */
+.type-ahead { position: fixed; left: -9999px; top: 0; width: 10px; height: 10px; opacity: 0; }

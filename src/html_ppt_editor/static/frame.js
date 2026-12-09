@@ -135,6 +135,11 @@
   var seq = 0;
   var idleWaiters = [];
   var lastDirty = false;
+  var lastHold = false;
+  // A typing session: from the first key, Enter or Backspace in an open text until the text closes (moving to another
+  // text by a click or Tab keeps it going). While it lasts the page does not redraw for a version made elsewhere —
+  // the caret would close under the person's hands; it is drawn when the text closes.
+  var session = false;
   function busy() {
     return !!(inflight || queue.length);
   }
@@ -142,16 +147,20 @@
     if (busy()) idleWaiters.push(fn);
     else fn();
   }
-  function tellDirty(on) {
-    // unsaved = typed and not saved yet, or a save on its way. A text that is only open is not unsaved: a new version
-    // made elsewhere is drawn at once (the caret closes), and leaving the page does not ask.
-    if (on !== lastDirty) {
+  function tellDirty() {
+    // unsaved = typed and not saved yet, or a save on its way: leaving the page asks first. hold = unsaved, or a
+    // typing session is going on: a version made elsewhere waits. A text that is only open (clicked, nothing typed)
+    // is neither: a new version is drawn at once (the caret closes), and leaving does not ask.
+    var on = !!(editing && changed(editing)) || busy();
+    var hold = on || !!(editing && session);
+    if (on !== lastDirty || hold !== lastHold) {
       lastDirty = on;
-      say("dirty", { on: on });
+      lastHold = hold;
+      say("dirty", { on: on, hold: hold });
     }
   }
   function settle() {
-    tellDirty(!!(editing && changed(editing)) || busy());
+    tellDirty();
     if (!busy()) {
       var w = idleWaiters;
       idleWaiters = [];
@@ -160,7 +169,7 @@
   }
   function save(job) {
     queue.push(job);
-    tellDirty(true);
+    tellDirty();
     pump();
   }
   function pump() {
@@ -196,6 +205,8 @@
       say("editing", { on: false });
     }
     lastDirty = false;
+    lastHold = false;
+    session = false;
     say("broken", { error: error || "저장하지 못했습니다." });
     var w = idleWaiters;
     idleWaiters = [];
@@ -290,6 +301,7 @@
       if (e.align !== undefined || e.tag) say("redraw", {}); // what the toolbar changed on the block: drawn again
     } else if (e.el.innerHTML !== e.shown && !known.has(e.el) && !e.el.hasAttribute("data-hpe-y")) e.el.innerHTML = e.shown;
     if (!keepGoing) {
+      session = false;
       say("editing", { on: false });
       settle();
     }
@@ -298,6 +310,7 @@
     document.execCommand("insertLineBreak") || document.execCommand("insertHTML", false, "<br>");
   }
   function splitText() {
+    session = true;
     var e = editing;
     var X = e.el;
     var tag = X.tagName.toLowerCase();
@@ -371,6 +384,7 @@
   }
   function joinText(X, Y) {
     // Y's content goes to the end of X and Y goes (one save); the caret stands at the seam, in X
+    session = true;
     var e = editing;
     if (e.align !== undefined || e.tag) return; // toolbar changes on this block: save them first (leave the block)
     editing = null;
@@ -428,30 +442,18 @@
     while (node.firstChild) node.parentNode.insertBefore(node.firstChild, node);
     node.parentNode.removeChild(node);
   }
-  function normalize(el) {
-    // what the browser's commands make (<font color/face/size>) written as a <span style> the source can keep
-    Array.prototype.slice.call(el.querySelectorAll("font")).forEach(function (f) {
-      var span = document.createElement("span");
-      if (f.getAttribute("style")) span.setAttribute("style", f.getAttribute("style"));
-      if (f.getAttribute("color")) span.style.color = f.getAttribute("color");
-      var face = f.getAttribute("face");
-      if (face && face !== MARK) span.style.fontFamily = face;
-      f.parentNode.replaceChild(span, f);
-      while (f.firstChild) span.appendChild(f.firstChild);
-      if (!span.getAttribute("style")) unwrap(span);
-    });
-  }
   function marked(name, value) {
-    // size and typeface: the browser marks the selection with <font>, which becomes a span with a relative size or
-    // one of the document's own typefaces; '' takes the size or typeface off the selection
+    // size and typeface: the browser marks the selection with <font>, which gets a relative size or one of the
+    // document's own typefaces as its style ('' takes it off the selection). Nothing is moved in the page — moving
+    // nodes would drop the selection, and the next button would have nothing to work on; the server writes every
+    // <font> as a <span style> (clean_fragment).
     document.execCommand("styleWithCSS", false, false);
     document.execCommand(name, false, name === "fontSize" ? "7" : MARK);
     var prop = name === "fontSize" ? "fontSize" : "fontFamily";
     var sel = name === "fontSize" ? 'font[size="7"]' : 'font[face="' + MARK + '"]';
     Array.prototype.slice.call(editing.el.querySelectorAll(sel)).forEach(function (f) {
-      Array.prototype.slice.call(f.querySelectorAll("span")).forEach(function (s) {
-        s.style[prop] = "";
-        if (!s.getAttribute("style")) unwrap(s);
+      Array.prototype.slice.call(f.querySelectorAll("span,font")).forEach(function (s) {
+        s.style[prop] = ""; // (an empty style: the server leaves out a span with nothing left to say)
       });
       f.removeAttribute(name === "fontSize" ? "size" : "face");
       if (value) f.style[prop] = name === "fontName" ? '"' + value.replace(/["\\]/g, "") + '"' : value;
@@ -533,10 +535,7 @@
       if (!el.getAttribute("style")) el.removeAttribute("style");
       editing.align = value || "";
     } else if (name === "block") retag(value);
-    if (editing) {
-      normalize(editing.el);
-      if (getSelection().rangeCount) lastRange = getSelection().getRangeAt(0).cloneRange();
-    }
+    if (editing && getSelection().rangeCount) lastRange = getSelection().getRangeAt(0).cloneRange();
     settle();
     tellState();
   }
@@ -573,7 +572,10 @@
   document.addEventListener(
     "input",
     function (ev) {
-      if (editing && editing.el.contains(ev.target)) tellDirty(changed(editing) || busy());
+      if (editing && editing.el.contains(ev.target)) {
+        session = true;
+        tellDirty();
+      }
     },
     true
   );
@@ -936,9 +938,17 @@
     } else if (m.kind === "select") {
       var el = m.k == null ? null : byK(m.k, m.key || null);
       if (m.type && el && editMode) {
-        // just put in (a new paragraph, a list, a table): typing starts in it, in its first text
+        // just put in (a new paragraph, a list, a table): typing starts in it, in its first text — with the keys the
+        // person typed on the page while this was being drawn
         var first = el.matches("[data-hpe-t]") ? el : el.querySelector("[data-hpe-t]");
-        if (first && !editing && openText(first, null, null, "start")) el = first;
+        if (first && !editing && openText(first, null, null, "start")) {
+          el = first;
+          if (typeof m.text === "string" && m.text) {
+            document.execCommand("insertText", false, m.text.slice(0, 2000));
+            session = true;
+            tellDirty();
+          }
+        }
       }
       select(el); // tell the page what is picked now (its number and fingerprint in this version)
       if (el && m.reveal) el.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -951,7 +961,7 @@
     [150, 400, 800, 1300, 2000].forEach(function (ms) { setTimeout(restore, ms); });
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { requestAnimationFrame(restore); });
     // (a person may already be typing: the page learns the state as it is, not as it was when drawing began)
-    say("ready", { fonts: S.fonts || [], dirty: lastDirty, open: !!editing });
+    say("ready", { fonts: S.fonts || [], dirty: lastDirty, hold: lastHold, open: !!editing });
     setTimeout(report, 900);
     setTimeout(report, 2500);
   }
