@@ -934,6 +934,11 @@
       cmd(String(m.name || ""), typeof m.value === "string" ? m.value : "");
     } else if (m.kind === "select") {
       var el = m.k == null ? null : byK(m.k, m.key || null);
+      if (m.type && el && editMode) {
+        // just put in (a new paragraph, a list, a table): typing starts in it, in its first text
+        var first = el.matches("[data-hpe-t]") ? el : el.querySelector("[data-hpe-t]");
+        if (first && !editing && openText(first, null, null, "start")) el = first;
+      }
       select(el); // tell the page what is picked now (its number and fingerprint in this version)
       if (el && m.reveal) el.scrollIntoView({ block: "nearest", inline: "nearest" });
     }

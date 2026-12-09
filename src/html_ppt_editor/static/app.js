@@ -18,6 +18,7 @@
   var picked = null; // {k, key, tag, text, img}
   var reselect = null; // the element to pick again once the next version is drawn (its number there)
   var reselectKey = null; // ... and its fingerprint, when a version from elsewhere may have moved the numbers
+  var reselectType = false; // ... and open it for typing (a new paragraph, the first cell of a new table)
   var lastN = 0;
   var live = null; // Claude's reply as it arrives
   var working = null;
@@ -250,9 +251,10 @@
       showToolbar();
       toFrame({ kind: "mode", on: tab === "edit" });
       if (reselect != null) {
-        toFrame({ kind: "select", k: reselect, key: reselectKey, reveal: true });
+        toFrame({ kind: "select", k: reselect, key: reselectKey, reveal: true, type: reselectType && tab === "edit" });
         reselect = null;
         reselectKey = null;
+        reselectType = false;
       } else if (picked && picked.k != null) {
         // the same element in the new version: by its number when only this page changed the document, else by its fingerprint
         toFrame({ kind: "select", k: picked.k, key: foreign ? picked.key : null });
@@ -584,7 +586,7 @@
   // ── the picked element ────────────────────────────────────────────
   var imageMode = "image";
   function setOpsBusy(on) {
-    document.querySelectorAll("[data-op]").forEach(function (b) { b.disabled = on; });
+    document.querySelectorAll("[data-op],[data-ins]").forEach(function (b) { b.disabled = on; });
   }
   function showPath(el) {
     // body › div.deck › section.card › h2 — each step that can be picked is a button (the parent, and its parents)
@@ -674,6 +676,36 @@
         .catch(function (err) { setOpsBusy(false); flash(err.message); });
     });
   });
+  // ── the insert menu (삽입): after the picked element; what can be typed into opens for typing ──
+  document.querySelectorAll("[data-ins]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      if (!picked) return;
+      var what = b.getAttribute("data-ins");
+      var body = { what: what };
+      if (what === "table") {
+        body.rows = Math.max(1, Math.min(30, parseInt($("[data-ins-rows]").value, 10) || 2));
+        body.cols = Math.max(1, Math.min(12, parseInt($("[data-ins-cols]").value, 10) || 2));
+      }
+      $("[data-insert]").open = false;
+      setOpsBusy(true);
+      flush(true)
+        .then(function () { return post("/insert", Object.assign({ k: picked.k, key: picked.key }, body)); })
+        .then(function (d) {
+          if (typeof d.v === "number") mine[d.v] = true;
+          reselect = d.select;
+          reselectType = what !== "hr";
+        })
+        .catch(function (err) { setOpsBusy(false); flash(err.message); });
+    });
+  });
+  document.querySelectorAll("[data-op]").forEach(function (b) {
+    b.addEventListener("click", function () { var d = $("[data-insert]"); if (d && d.contains(b)) d.open = false; });
+  });
+  document.addEventListener("mousedown", function (ev) {
+    var d = $("[data-insert]");
+    if (d && d.open && !d.contains(ev.target)) d.open = false;
+  });
+
   // ── properties (속성): by kind of element, as Namo's dialogs; only what was changed is sent ──
   var propsBox = $("[data-props]");
   var propsWas = null;

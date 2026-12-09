@@ -86,7 +86,18 @@
         <button class="small" data-op="dup">복제</button>
         <button class="small" data-op="del">삭제</button>
         <button class="small" data-op="image" hidden>그림 바꾸기</button>
-        <button class="small" data-op="insert" title="고른 요소 뒤에 내 PC 의 그림을 넣습니다">그림 넣기</button>
+        <details class="insert" data-insert>
+          <summary class="button small" title="고른 요소 뒤에 넣습니다 (글 속 요소를 골랐으면 그 문단 뒤에, 목록 항목·표 칸이면 그 안 끝에)">삽입 ▾</summary>
+          <div class="insert-menu" role="menu">
+            <div class="insert-table">표 <input type="number" min="1" max="30" value="2" data-ins-rows aria-label="행 수"> 행 ×
+              <input type="number" min="1" max="12" value="3" data-ins-cols aria-label="열 수"> 열 <button type="button" class="small" data-ins="table">넣기</button></div>
+            <button type="button" role="menuitem" data-ins="ul">글머리 목록</button>
+            <button type="button" role="menuitem" data-ins="ol">번호 목록</button>
+            <button type="button" role="menuitem" data-ins="hr">가로줄</button>
+            <button type="button" role="menuitem" data-ins="p">새 문단</button>
+            <button type="button" role="menuitem" data-op="insert" title="고른 요소 뒤에 내 PC 의 그림을 넣습니다">그림…</button>
+          </div>
+        </details>
         <button class="small" data-op="props" title="정렬·색·여백, 그림 크기·대체 글·링크 … (오른쪽 클릭, 그림 더블클릭으로도 엽니다)">속성</button>
         <button class="small quiet" data-op="clear" title="고르지 않은 상태로">고르기 취소</button>
       </div>

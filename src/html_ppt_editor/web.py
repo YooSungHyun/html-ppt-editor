@@ -389,6 +389,28 @@ def create_app(
         meta, changed = done
         return {"changed": changed, "v": store.version(meta), "select": got.get("select")}
 
+    @app.post("/docs/{doc_id}/insert")
+    async def insert(doc_id: str, request: Request):
+        body = await request.json()
+        k, key, what = body.get("k"), body.get("key"), body.get("what")
+        rows, cols = body.get("rows", 2), body.get("cols", 2)
+        if not isinstance(k, int) or not isinstance(key, str) or what not in htmldoc.INSERTS:
+            return fail("넣을 것이 올바르지 않습니다.")
+        if not isinstance(rows, int) or not isinstance(cols, int):
+            return fail("표의 행과 열은 수로 적어 주세요.")
+        got: dict = {}
+
+        def change(text: str):
+            out, did, select = htmldoc.insert_after(text, k, key, what, rows, cols)
+            got["select"] = select
+            return out, [did]
+
+        done, error = human_change(doc_id, change)
+        if error:
+            return error
+        meta, _ = done
+        return {"v": store.version(meta), "select": got.get("select")}
+
     @app.post("/docs/{doc_id}/element")
     async def element_op(doc_id: str, request: Request):
         body = await request.json()

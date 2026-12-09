@@ -524,6 +524,7 @@ def main() -> int:
             page.click('[data-tab="edit"]')
             frame = page.locator("iframe[data-frame]").content_frame
             frame.locator("h1").click()
+            page.click("[data-insert] summary")  # 삽입 ▾ → 그림…
             expect(page.locator('[data-op="insert"]')).to_be_enabled()
             before = page.locator("[data-ver]").inner_text()
             with page.expect_file_chooser() as chooser:
@@ -1231,6 +1232,85 @@ def main() -> int:
                 "S17: one version for the typing and one for each property change",
                 len(versions) == 6,
                 str(len(versions)),
+            )
+
+            # ── I: the insert menu (삽입) — typed then inserted; a table, a list, a paragraph typed into ──
+            ins_src = (
+                '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>넣기</title></head><body>\n'
+                "<h2>넣기 시험</h2>\n<p>첫 문단</p>\n<p>둘째 문단</p>\n</body></html>\n"
+            )
+            ins_file = Path(data) / "insert.html"
+            ins_file.write_text(ins_src, encoding="utf-8")
+            doc_i, frame = upload(ins_file)
+            frame.locator("p", has_text="첫 문단").click()
+            page.keyboard.press("End")
+            page.keyboard.type(" (씀)")
+            page.click("[data-insert] summary")
+            page.click('[data-ins="hr"]')
+            want = ins_src.replace("<p>첫 문단</p>\n", "<p>첫 문단 (씀)</p>\n<hr>\n")
+            got = wait_source(doc_i, lambda t: "<hr>" in t, "hr")
+            check(
+                "S18: typed, then (unsaved) 삽입 → 가로줄: the typing and the line are both in the file",
+                got == want,
+            )
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(1500)
+            frame.locator("h2").click()
+            page.click("[data-insert] summary")
+            page.fill("[data-ins-rows]", "2")
+            page.fill("[data-ins-cols]", "3")
+            page.click('[data-ins="table"]')
+            frame = page.locator("iframe[data-frame]").content_frame
+            expect(frame.locator("td.hpe-editing")).to_be_visible(timeout=10000)
+            page.screenshot(path=str(out / "I1-table.png"))
+            page.keyboard.type("가")
+            page.keyboard.press("Tab")
+            page.keyboard.type("나")
+            page.click('[data-cmd="save"]')
+            row = "<tr><td>가</td><td>나</td><td></td></tr>"
+            want = want.replace(
+                "<h2>넣기 시험</h2>\n",
+                '<h2>넣기 시험</h2>\n<table border="1" cellpadding="6" style="border-collapse: collapse; width: 100%">\n'
+                f"  {row}\n  <tr><td></td><td></td><td></td></tr>\n</table>\n",
+            )
+            got = wait_source(doc_i, lambda t: "<td>나</td>" in t, "table")
+            check(
+                "S18: a 2×3 table after the heading; its first cell opens for typing, Tab goes to the next",
+                got == want,
+            )
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(1500)
+            frame.locator("p", has_text="둘째 문단").click()
+            page.click("[data-insert] summary")
+            page.click('[data-ins="ol"]')
+            frame = page.locator("iframe[data-frame]").content_frame
+            expect(frame.locator("li.hpe-editing")).to_be_visible(timeout=10000)
+            page.keyboard.type("항목 하나")
+            page.keyboard.press("Enter")
+            page.keyboard.type("항목 둘")
+            page.click('[data-cmd="save"]')
+            want = want.replace(
+                "<p>둘째 문단</p>\n",
+                "<p>둘째 문단</p>\n<ol>\n  <li>항목 하나</li>\n  <li>항목 둘</li>\n</ol>\n",
+            )
+            got = wait_source(doc_i, lambda t: "항목 둘" in t, "list")
+            check("S18: a numbered list, typed into (Enter makes the next item)", got == want)
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(1500)
+            frame.locator("p", has_text="둘째 문단").click()
+            page.click("[data-insert] summary")
+            page.click('[data-ins="p"]')
+            frame = page.locator("iframe[data-frame]").content_frame
+            # (the paragraph clicked to pick was open too: wait for the new, empty one to be the open one)
+            expect(frame.locator("p.hpe-editing").filter(has_not_text="둘째")).to_be_visible(timeout=10000)
+            page.keyboard.type("새로 쓴 문단")
+            page.click('[data-cmd="save"]')
+            want = want.replace("<p>둘째 문단</p>\n", "<p>둘째 문단</p>\n<p>새로 쓴 문단</p>\n")
+            got = wait_source(doc_i, lambda t: "새로 쓴 문단" in t, "p")
+            check(
+                "S18: a new paragraph opens for typing and is written where it was put",
+                got == want,
+                repr(got[got.find("<p>둘째") : got.find("</ol>")]),
             )
 
             # ── G (only with --real-deck) ─────────────────────────────

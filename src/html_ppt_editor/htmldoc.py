@@ -1489,6 +1489,69 @@ def insert_image_after(
     return new, did, _index_at(new, at)
 
 
+# ── the insert menu (삽입): a table, a list, a line, a new paragraph after the picked element ──
+INSERTS = {"table": "표", "ul": "글머리 목록", "ol": "번호 목록", "hr": "가로줄", "p": "새 문단"}
+
+
+def snippet(what: str, rows: int = 2, cols: int = 2) -> str:
+    """The HTML the insert menu puts in (lines joined with \\n; the file's own line breaks are used when written)."""
+    if what == "table":
+        if not (1 <= rows <= 30 and 1 <= cols <= 12):
+            raise DocError("표는 1–30행, 1–12열까지 넣습니다.")
+        row = "  <tr>" + "<td></td>" * cols + "</tr>"
+        return "\n".join(
+            [
+                '<table border="1" cellpadding="6" style="border-collapse: collapse; width: 100%">',
+                *[row] * rows,
+                "</table>",
+            ]
+        )
+    if what in ("ul", "ol"):
+        return f"<{what}>\n  <li></li>\n</{what}>"
+    if what == "hr":
+        return "<hr>"
+    if what == "p":
+        return "<p></p>"
+    raise DocError("모르는 넣기입니다.")
+
+
+def insert_after(
+    src: str, k: int, key: str, what: str, rows: int = 2, cols: int = 2
+) -> tuple[str, str, int | None]:
+    """Put a new block after picked element k → (new source, what was done, the new element's number). When the picked
+    element is inline (a word in bold, a link, a picture in a paragraph) the block goes after the paragraph around it;
+    in a list item or a table cell it goes inside, at the end. On a line of its own with the same indent and the file's
+    own line break when the element stands on its own line."""
+    block = snippet(what, rows, cols)
+    e = locate_element(src, k, key)
+    nodes = parse(src)
+    i = e.node
+    while (
+        nodes[i].tag in INLINE
+        and nodes[i].parent is not None
+        and nodes[nodes[i].parent].tag not in ("body", "html")
+    ):
+        i = nodes[i].parent  # type: ignore[assignment]
+    node = nodes[i]
+    nl = _newline(src)
+    if node.tag in _INSIDE and node.close_start is not None and node.close_start < node.end:  # type: ignore[operator]
+        at = node.close_start
+        text = block.replace("\n", nl)
+        new = src[:at] + text + src[at:]
+    else:
+        own = _own_line(src, node.start, node.end)  # type: ignore[arg-type]
+        if own:
+            indent = src[own[0] : node.start]
+            text = nl + indent + block.replace("\n", nl + indent)
+            at = node.end + len(nl) + len(indent)  # type: ignore[operator]
+        else:
+            text = block.replace("\n", nl)
+            at = node.end
+        new = src[: node.end] + text + src[node.end :]  # type: ignore[index]
+    did = f"<{node.tag}> '{plain(src[node.start : node.end], 40)}' 뒤에 {INSERTS[what]} 넣음"  # type: ignore[index]
+    return new, did, _index_at(new, at)  # type: ignore[arg-type]
+
+
 # ── the HTML tab: the source as text, and writing back only what changed ──
 # A browser's <textarea> gives its text back with LF line breaks only, and a person edits a few lines of a long
 # file. So the tab shows the folded source with LF, and applying compares lines: unchanged lines keep their exact

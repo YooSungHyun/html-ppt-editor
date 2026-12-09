@@ -731,3 +731,35 @@ def test_list_kind_and_cell_vertical_alignment():
     k, e = _el(src, "li")
     with pytest.raises(htmldoc.DocError):
         htmldoc.set_props(src, k, e.key, {"vertical-align": "top"})
+
+
+# ── the insert menu ──
+def test_insert_a_table_into_a_crlf_file_stays_crlf_and_on_its_own_lines():
+    src = "<body>\r\n  <h2>분기</h2>\r\n  <p>끝</p>\r\n</body>"
+    k, e = _el(src, "h2")
+    out, did, sel = htmldoc.insert_after(src, k, e.key, "table", rows=2, cols=3)
+    assert out == (
+        '<body>\r\n  <h2>분기</h2>\r\n  <table border="1" cellpadding="6" style="border-collapse: collapse; width: 100%">\r\n'
+        "    <tr><td></td><td></td><td></td></tr>\r\n    <tr><td></td><td></td><td></td></tr>\r\n  </table>\r\n  <p>끝</p>\r\n</body>"
+    )
+    assert (
+        "\n" not in out.replace("\r\n", "") and htmldoc.elements(out)[sel].tag == "table" and "표 넣음" in did
+    )
+    assert [f.tag for f in htmldoc.fragments(out)].count("td") == 6  # the empty cells can be typed into
+
+
+def test_insert_after_an_inline_element_goes_after_its_paragraph_and_inside_a_list_item():
+    src = "<body><p>앞 <b>굵게</b> 뒤</p><ul><li>항목</li></ul></body>"
+    k, e = _el(src, "b")
+    out, _, sel = htmldoc.insert_after(src, k, e.key, "hr")
+    assert (
+        out == "<body><p>앞 <b>굵게</b> 뒤</p><hr><ul><li>항목</li></ul></body>"
+        and htmldoc.elements(out)[sel].tag == "hr"
+    )
+    k, e = _el(src, "li")
+    out, _, sel = htmldoc.insert_after(src, k, e.key, "p")
+    assert out == "<body><p>앞 <b>굵게</b> 뒤</p><ul><li>항목<p></p></li></ul></body>"
+    out, _, _ = htmldoc.insert_after(src, *_el(src, "p")[:1], _el(src, "p")[1].key, "ol")
+    assert "<p>앞 <b>굵게</b> 뒤</p><ol>\n  <li></li>\n</ol><ul>" in out
+    with pytest.raises(htmldoc.DocError):
+        htmldoc.insert_after(src, k, e.key, "table", rows=99, cols=2)
