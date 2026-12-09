@@ -332,6 +332,23 @@
   document.querySelectorAll("[data-tab]").forEach(function (b) {
     b.addEventListener("click", function () { showTab(b.getAttribute("data-tab")); });
   });
+  // device width: the whole stage, a tablet (768) or a phone (390) — kept for this document in this browser
+  var WIDTH_KEY = "hpe-width-" + S.id;
+  function setWidth(w) {
+    frame.style.width = w ? w + "px" : "";
+    frame.style.boxSizing = w ? "content-box" : ""; // the page inside gets exactly w pixels
+    frame.style.alignSelf = w ? "center" : "";
+    document.querySelectorAll("[data-width]").forEach(function (b) {
+      b.setAttribute("aria-pressed", String((+b.getAttribute("data-width") || 0) === (w || 0)));
+    });
+    try { localStorage.setItem(WIDTH_KEY, String(w || 0)); } catch (e) {}
+  }
+  document.querySelectorAll("[data-width]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      flush().then(function () { setWidth(+b.getAttribute("data-width") || 0); }).catch(function (err) { flash(err.message); });
+    });
+  });
+  try { setWidth(+localStorage.getItem(WIDTH_KEY) || 0); } catch (e) { setWidth(0); }
   function numberLines() {
     var n = sourceText.value.split("\n").length;
     var out = [];
@@ -404,8 +421,35 @@
   function setOpsBusy(on) {
     document.querySelectorAll("[data-op]").forEach(function (b) { b.disabled = on; });
   }
+  function showPath(el) {
+    // body › div.deck › section.card › h2 — each step that can be picked is a button (the parent, and its parents)
+    var bar = $("[data-path]");
+    bar.textContent = "";
+    bar.hidden = !el || !el.path || !el.path.length;
+    if (bar.hidden) return;
+    el.path.forEach(function (step, i) {
+      if (i) bar.appendChild(document.createTextNode(" › "));
+      var label = step.tag + (step.cls ? "." + step.cls : "");
+      var node;
+      if (step.k != null && i < el.path.length - 1) {
+        node = document.createElement("button");
+        node.type = "button";
+        node.className = "path-step";
+        node.title = "이것을 고르기";
+        node.addEventListener("click", function () {
+          flush().then(function () { toFrame({ kind: "select", k: step.k, reveal: true }); });
+        });
+      } else {
+        node = document.createElement("span");
+        node.className = i === el.path.length - 1 ? "path-here" : "path-step off";
+      }
+      node.textContent = label;
+      bar.appendChild(node);
+    });
+  }
   function setPicked(el) {
     picked = el;
+    showPath(el);
     var box = $("[data-picked]");
     box.hidden = !el;
     if (!el) return;

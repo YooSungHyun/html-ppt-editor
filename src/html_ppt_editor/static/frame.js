@@ -54,7 +54,15 @@
     var info = EL[k] || {};
     var text = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
     if (!text && el.tagName === "IMG") text = el.getAttribute("alt") || "그림";
-    return { k: k, key: info.key, tag: (info.tag || el.tagName).toLowerCase(), text: text.slice(0, 80), img: el.tagName === "IMG" };
+    // the way up to <body>, for the path bar under the preview: each step that can be picked has its marker number
+    var path = [];
+    for (var a = el; a && a.nodeType === 1 && a !== document.documentElement; a = a.parentElement) {
+      var cls = (a.getAttribute("class") || "").split(/\s+/).filter(function (c) { return c && c.indexOf("hpe-") !== 0; })[0] || "";
+      var mark = a.getAttribute("data-hpe-e");
+      path.unshift({ k: mark == null ? null : +mark, tag: a.tagName.toLowerCase(), cls: cls });
+      if (a.tagName === "BODY") break;
+    }
+    return { k: k, key: info.key, tag: (info.tag || el.tagName).toLowerCase(), text: text.slice(0, 80), img: el.tagName === "IMG", path: path.slice(-8) };
   }
 
   function select(el, quiet) {

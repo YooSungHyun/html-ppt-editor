@@ -714,6 +714,38 @@ def main() -> int:
             page.click('[data-tab="html"]')
             expect(page.locator("[data-source-text]")).to_have_value(re.compile("감사합니다!"), timeout=10000)
             check("S15: unsaved typing is in the HTML tab", True)
+            # the path bar picks a parent (S15a)
+            page.click('[data-tab="edit"]')
+            frame = page.locator("iframe[data-frame]").content_frame
+            frame.locator("#s2 .kpi b").first.click()
+            expect(page.locator("[data-path]")).to_contain_text("div.kpi", timeout=5000)
+            path_text = page.locator("[data-path]").inner_text()
+            check(
+                "S15a: the path bar shows where the picked element is",
+                "section.slide" in path_text and "div.kpi" in path_text,
+                path_text,
+            )
+            page.locator("[data-path] .path-step", has_text="section.slide").click()
+            expect(page.locator("[data-picked-tag]")).to_have_text("<section>", timeout=5000)
+            check(
+                "S15a: a step of the path picks that parent", frame.locator("section.hpe-sel#s2").count() == 1
+            )
+            # device width (S15b)
+            page.click('[data-width="390"]')
+            box = frame.locator("body").evaluate("b => b.ownerDocument.documentElement.clientWidth")
+            check("S15b: the phone width shows the page 390 px wide", box == 390, str(box))
+            frame.locator("#s4 h2").click()
+            page.keyboard.press("End")
+            page.keyboard.type(" (휴대폰에서 고침)")
+            page.keyboard.press("Escape")
+            frame.locator("#s4 h2").dblclick()
+            page.keyboard.press("End")
+            page.keyboard.type("!")
+            page.click('[data-tab="html"]')
+            expect(page.locator("[data-source-text]")).to_have_value(re.compile("아쉬운 점!"), timeout=10000)
+            check("S15b: editing still works at phone width", True)
+            page.click('[data-width="0"]')
+            page.click('[data-tab="edit"]')
             # 미리보기: the page's own click works (in 편집 a click only picks)
             page.click('[data-tab="view"]')
             frame = page.locator("iframe[data-frame]").content_frame

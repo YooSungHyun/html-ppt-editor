@@ -93,6 +93,13 @@ body.editor { height: 100vh; display: flex; flex-direction: column; overflow: hi
 .tab { border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: transparent; color: var(--graphite); padding: 6px 16px; margin-bottom: -1px; }
 .tab[aria-selected="true"] { background: var(--paper); color: var(--ink); border-color: var(--rule); font-weight: 600; }
 .tab:hover:not([aria-selected="true"]) { color: var(--ink); border-color: transparent; }
+.widths { margin-left: auto; display: flex; gap: 2px; align-self: center; }
+.width { font-size: 12px; padding: 3px 9px; border-color: transparent; background: transparent; color: var(--graphite); }
+.width[aria-pressed="true"] { background: var(--blue-tint); color: var(--blue-deep); border-color: transparent; }
+.path { font-size: 12px; color: var(--graphite); padding: 2px 2px 0; white-space: nowrap; overflow-x: auto; }
+.path-step { font: inherit; font-size: 12px; padding: 1px 4px; border: 0; background: transparent; color: var(--blue-deep); text-decoration: underline; text-underline-offset: 2px; }
+.path-step.off { color: var(--graphite); text-decoration: none; }
+.path-here { color: var(--ink); font-weight: 600; padding: 1px 4px; }
 .source { flex: 1; display: flex; flex-direction: column; min-height: 0; background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; }
 .source-bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--rule); font-size: 13px; }
 .source-note { color: var(--graphite); margin-right: auto; }
