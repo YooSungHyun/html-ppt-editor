@@ -446,6 +446,11 @@ def describe_element(src: str, e: Element) -> dict:
     }
 
 
+def _newline(src: str) -> str:
+    """The line break a new line should use: CRLF in a file whose line breaks are all CRLF."""
+    return "\r\n" if "\r\n" in src and src.count("\r\n") == src.count("\n") else "\n"
+
+
 def _own_line(src: str, start: int, end: int) -> tuple[int, int] | None:
     """If the element stands alone on its lines (only blanks before it and after it), the span of those whole lines."""
     line_start = src.rfind("\n", 0, start) + 1
@@ -481,10 +486,14 @@ def apply_element(src: str, k: int, key: str, op: str) -> tuple[str, str, int | 
         own = _own_line(src, e.start, e.end)
         if own:
             indent = src[own[0] : e.start]
-            new = src[: e.end] + "\n" + indent + outer + src[e.end :]
+            new = src[: e.end] + _newline(src) + indent + outer + src[e.end :]
         else:
             new = src[: e.end] + outer + src[e.end :]
-        return new, did, _index_at(new, e.end + (1 + len(src[own[0] : e.start]) if own else 0))
+        return (
+            new,
+            did,
+            _index_at(new, e.end + (len(_newline(src)) + len(src[own[0] : e.start]) if own else 0)),
+        )
     sibs = _siblings(nodes, e.node)
     at = sibs.index(e.node)
     other = at - 1 if op == "up" else at + 1
@@ -950,8 +959,8 @@ def insert_image_after(
         own = _own_line(src, e.start, e.end)
         if own:
             indent = src[own[0] : e.start]
-            at = e.end + 1 + len(indent)
-            new = src[: e.end] + "\n" + indent + tag + src[e.end :]
+            at = e.end + len(_newline(src)) + len(indent)
+            new = src[: e.end] + _newline(src) + indent + tag + src[e.end :]
         else:
             at = e.end
             new = src[: e.end] + tag + src[e.end :]

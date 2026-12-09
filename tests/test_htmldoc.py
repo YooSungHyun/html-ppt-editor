@@ -456,3 +456,14 @@ def test_insert_picture_refuses_bad_addresses_and_stale_keys():
         htmldoc.insert_image_after(SLIDES, k, e.key, 'x.png" onerror="alert(1)')
     with pytest.raises(StaleError):
         htmldoc.insert_image_after(SLIDES, k, "0" * 12, "x.png")
+
+
+def test_duplicate_and_insert_keep_a_crlf_file_crlf():
+    crlf = SLIDES.replace("\n", "\r\n")
+    k, e = _elem(crlf, "li", "결제 오류가")
+    out, _, sel = htmldoc.apply_element(crlf, k, e.key, "dup")
+    assert htmldoc.pure_crlf(out) and out.count("결제 오류가") == 2
+    assert "결제 오류가" in out[htmldoc.elements(out)[sel].start : htmldoc.elements(out)[sel].end]
+    k, e = _elem(crlf, "h2", "아쉬운 점")
+    out, _, sel = htmldoc.insert_image_after(crlf, k, e.key, "x.png")
+    assert htmldoc.pure_crlf(out) and htmldoc.elements(out)[sel].tag == "img"
