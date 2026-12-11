@@ -40,7 +40,11 @@
     "html.hpe-edit [data-hpe-t],html.hpe-edit [data-hpe-y]{cursor:text}" +
     "html.hpe-edit [data-hpe-e]:hover{outline:1px dashed #7cc4ea!important;outline-offset:1px}" +
     ".hpe-sel{outline:2px solid #2F9BD6!important;outline-offset:2px}" +
-    ".hpe-editing{outline:2px solid #2F9BD6!important;outline-offset:3px;background:rgba(223,241,250,.55)!important;cursor:text!important;min-height:1em}";
+    ".hpe-editing{outline:2px solid #2F9BD6!important;outline-offset:3px;background:rgba(47,155,214,.12)!important;cursor:text!important;min-height:1em}" +
+    // the open text takes the pointer and a selection even where the page turned them off (a deck's slides that are
+    // pointer-events:none, user-select:none), so the caret can be put and words chosen in it
+    ".hpe-editing,.hpe-editing *{pointer-events:auto!important;-webkit-user-select:text!important;user-select:text!important}" +
+    "html.hpe-hit *{pointer-events:auto!important}";
   (document.head || root).appendChild(style);
   if (editMode) root.classList.add("hpe-edit");
 
@@ -52,6 +56,47 @@
     // the block of text under the pointer: one of this version's text pieces, or a block made here by Enter
     while (node && node.nodeType !== 1) node = node.parentNode;
     return node && node.closest ? node.closest("[data-hpe-t],[data-hpe-y]") : null;
+  }
+  function seen(el) {
+    if (el.checkVisibility) return el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    for (var n = el; n && n.nodeType === 1; n = n.parentNode) {
+      var cs = getComputedStyle(n);
+      if (cs.display === "none" || cs.visibility === "hidden" || +cs.opacity === 0) return false;
+    }
+    return true;
+  }
+  function overText(block, x, y) {
+    var r = document.createRange();
+    r.selectNodeContents(block);
+    var rects = r.getClientRects();
+    for (var i = 0; i < rects.length; i++) {
+      var q = rects[i];
+      if (x >= q.left && x <= q.right && y >= q.top && y <= q.bottom) return true;
+    }
+    return false;
+  }
+  // What a press or click in hand-editing mode is on. A page may turn pointer events off where its text is (a deck
+  // whose slides are all pointer-events:none, so that a click anywhere turns the page): the click then lands on <body>
+  // or on a box around the text. The elements under the pointer are then looked up with pointer events on, among what
+  // can be seen and above what the page itself hit: the text whose letters are under the pointer; on a bare <body>,
+  // failing that, the topmost element of the document there.
+  function under(ev) {
+    var t = ev.target;
+    if (!t || t.nodeType !== 1 || textBlock(t) || ev.clientX == null || !document.elementsFromPoint) return t;
+    var bare = t === document.body || t === root;
+    root.classList.add("hpe-hit");
+    var stack = document.elementsFromPoint(ev.clientX, ev.clientY);
+    root.classList.remove("hpe-hit");
+    var thing = null;
+    for (var i = 0; i < stack.length; i++) {
+      var el = stack[i];
+      if (el === t || el === document.body || el === root) break;
+      if (!seen(el)) continue;
+      var b = textBlock(el);
+      if (b && overText(b, ev.clientX, ev.clientY)) return el;
+      if (bare && !thing && (b || stampOf(el, "data-hpe-e"))) thing = el;
+    }
+    return thing || t;
   }
 
   // ── numbers: which element a marker means in the server's version now ──
@@ -690,7 +735,7 @@
       pressTimer = setTimeout(pressDone, 1500); // (a release this preview never hears)
       tellDirty();
       if (!(waiting || closing)) return;
-      var t = ev.target;
+      var t = under(ev);
       if (editing && editing.el.contains(t) && t.tagName !== "IMG") return; // moving the caret in the open text
       var block = t.tagName === "IMG" ? null : textBlock(t);
       var el = block || (closing ? stampOf(t, "data-hpe-e") : null); // (a picture while a version waits: picked on click)
@@ -714,7 +759,7 @@
         ev.stopPropagation();
         return;
       }
-      var t = ev.target;
+      var t = under(ev);
       if (editing && editing.el.contains(t) && t.tagName !== "IMG") return; // moving the caret
       userActed = true;
       say("clicked", {}); // at once: an action pressed before this click stops rather than hit what is clicked now
@@ -746,7 +791,7 @@
       if (!editMode) return;
       ev.preventDefault();
       ev.stopPropagation();
-      var t = ev.target;
+      var t = under(ev);
       var block = t.tagName === "IMG" ? null : textBlock(t);
       var link = t.closest ? t.closest("a") : null;
       var el = t.tagName === "IMG" ? t : link && block && block.contains(link) && link.hasAttribute("data-hpe-e") ? link : block || stampOf(t, "data-hpe-e");
@@ -761,12 +806,13 @@
   document.addEventListener(
     "dblclick",
     function (ev) {
-      if (editMode && ev.target.tagName === "IMG") {
+      var pic = editMode ? under(ev) : null;
+      if (pic && pic.tagName === "IMG") {
         // a picture: its properties (size, alt text, link), as in Namo
         ev.preventDefault();
         ev.stopPropagation();
         if (editing) closeText(true);
-        select(ev.target);
+        select(pic);
         whenIdle(function () { say("props", {}); });
         return;
       }

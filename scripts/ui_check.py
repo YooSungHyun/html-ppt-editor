@@ -2075,6 +2075,70 @@ def main() -> int:
                 line_b,
             )
 
+            # a presenting deck: every slide pointer-events:none (a click anywhere turns the slide), keys turn slides,
+            # user-select:none, a decoration with a watermark over everything. In 편집 a click opens the text under the
+            # pointer, typing (space, Backspace) goes into it, and arrow keys still turn slides while no text is open
+            pres_html = (
+                '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>발표 덱</title><style>\n'
+                "html,body{margin:0;height:100%;overflow:hidden;user-select:none;background:#07121e;color:#eef0f3;font:24px sans-serif}\n"
+                ".slide{position:absolute;inset:0;padding:60px;opacity:0;visibility:hidden;pointer-events:none}\n"
+                ".slide.on{opacity:1;visibility:visible}\n"
+                ".veil{position:absolute;inset:0;pointer-events:none}.wm{position:absolute;right:20px;bottom:10px;margin:0}\n"
+                "</style></head><body>\n"
+                '<section class="slide on"><h1 id="d1">첫 장 제목</h1><p id="d1p">첫 장 본문</p></section>\n'
+                '<section class="slide"><h1 id="d2">둘째 장 제목</h1></section>\n'
+                '<div class="veil"><p class="wm">대외비</p></div>\n'
+                "<script>\nconst SL=[...document.querySelectorAll('.slide')];let i=0;\n"
+                "function go(n){i=Math.max(0,Math.min(SL.length-1,n));SL.forEach((s,k)=>s.classList.toggle('on',k===i))}\n"
+                "addEventListener('keydown',e=>{if([' ','ArrowRight','ArrowDown','Enter'].includes(e.key)){e.preventDefault();go(i+1)}"
+                "else if(['ArrowLeft','ArrowUp','Backspace'].includes(e.key)){e.preventDefault();go(i-1)}});\n"
+                "addEventListener('click',()=>go(i+1));\n</script>\n</body></html>\n"
+            )
+            pres_file = Path(data) / "presenting.html"
+            pres_file.write_text(pres_html, encoding="utf-8")
+            doc_pr, frame = upload(pres_file)
+
+            def pres_state():
+                return view().evaluate(
+                    """() => ({ slide: [...document.querySelectorAll('.slide')].findIndex(s => s.classList.contains('on')),
+                    open: (document.querySelector('.hpe-editing') || {}).id || null })"""
+                )
+
+            hb = frame.locator("#d1").bounding_box()
+            page.mouse.click(hb["x"] + 30, hb["y"] + hb["height"] / 2)  # on the letters of the first title
+            page.wait_for_timeout(400)
+            opened = pres_state()
+            page.keyboard.press("End")
+            page.keyboard.type(" 고침 a")
+            page.keyboard.press("Backspace")
+            page.keyboard.type("b")
+            pb = frame.locator("#d1p").bounding_box()
+            page.mouse.click(pb["x"] + 20, pb["y"] + pb["height"] / 2)  # the body text: the title is saved
+            page.wait_for_timeout(400)
+            second = pres_state()
+            page.keyboard.press("Escape")
+            got = wait_source(doc_pr, lambda t: "고침 b" in t, "pres")
+            page.keyboard.press("ArrowRight")  # no text open: the deck's own keys turn the slide
+            page.wait_for_timeout(300)
+            turned = pres_state()
+            tb = frame.locator("#d2").bounding_box()
+            page.mouse.click(tb["x"] + 30, tb["y"] + tb["height"] / 2)
+            page.wait_for_timeout(400)
+            third = pres_state()
+            page.keyboard.press("Escape")
+            check(
+                "presenting deck (slides pointer-events:none, click = next): a click opens the text under it, space and "
+                "Backspace type, arrow keys turn slides while no text is open",
+                opened == {"slide": 0, "open": "d1"}
+                and second == {"slide": 0, "open": "d1p"}
+                and '<h1 id="d1">첫 장 제목 고침 b</h1>' in got
+                and got == pres_html.replace("첫 장 제목</h1>", "첫 장 제목 고침 b</h1>")
+                and turned["slide"] == 1
+                and third == {"slide": 1, "open": "d2"},
+                f"{opened} {second} {turned} {third}",
+            )
+            page.screenshot(path=str(out / "PR-presenting.png"))
+
             # two formats in a row on the same words (back on the slides document)
             page.goto(base + f"/docs/{doc_w}")
             expect(page.locator("iframe[data-frame][data-ready]")).to_be_attached(timeout=15000)
