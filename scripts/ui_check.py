@@ -2363,6 +2363,43 @@ def main() -> int:
             )
             page.screenshot(path=str(out / "PP-arrows.png"))
 
+            # a deck turned by keys whose steps on hide parts of the slide (a zoom into one of them): one slide per
+            # arrow, both ways, in the same preview (no redraw)
+            steps_html = (
+                '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>확대 단계</title><style>\n'
+                "html,body{margin:0;height:100%;font:24px sans-serif}.slide{position:absolute;inset:0;padding:60px;display:none}"
+                ".slide.on{display:block}.zoomA>:not(.a){display:none}.zoomB>:not(.b){display:none}\n"
+                "</style></head><body>\n"
+                '<section class="slide on"><h1>첫 장</h1><p class="a">가 부분</p><p class="b">나 부분</p></section>\n'
+                '<section class="slide"><h1>둘째 장</h1></section>\n<section class="slide"><h1>셋째 장</h1></section>\n'
+                "<script>\nconst SL=[...document.querySelectorAll('.slide')];const N=[2,0,0];let i=0,st=0;\n"
+                "function paint(){SL.forEach((s,k)=>{s.classList.toggle('on',k===i);s.classList.toggle('zoomA',k===i&&st===1);"
+                "s.classList.toggle('zoomB',k===i&&st===2)})}\n"
+                "addEventListener('keydown',e=>{if(e.key==='ArrowRight'){e.preventDefault();if(st<N[i])st++;else if(i<SL.length-1){i++;st=0}paint()}"
+                "else if(e.key==='ArrowLeft'){e.preventDefault();if(st>0)st--;else if(i>0){i--;st=N[i]}paint()}});\n"
+                "</script></body></html>\n"
+            )
+            steps_file = Path(data) / "zoom-steps.html"
+            steps_file.write_text(steps_html, encoding="utf-8")
+            doc_st, frame = upload(steps_file)
+            page.evaluate("() => { window.__shown = document.querySelector('iframe[data-frame]'); }")
+
+            def st_now():
+                return view().evaluate("[...document.querySelectorAll('.slide')].findIndex(s => s.classList.contains('on')) + 1")
+
+            page.click('[data-turn="1"]')
+            page.wait_for_timeout(600)
+            st_next = st_now()
+            page.click('[data-turn="-1"]')
+            page.wait_for_timeout(600)
+            st_back = st_now()
+            st_same = page.evaluate("() => window.__shown === document.querySelector('iframe[data-frame]')")
+            check(
+                "a key deck whose steps on hide parts (zoom steps): › and ‹ turn one slide each, in the same preview",
+                (st_next, st_back, st_same) == (2, 1, True),
+                f"next={st_next} back={st_back} same preview={st_same}",
+            )
+
             # decks that turn on a click heard by the document, or by the body's onclick: in 미리보기 a click on the
             # slide does not turn them either, while a button and an element with a pointer and a handler of its own
             # still work, and the arrows turn them
@@ -2418,12 +2455,25 @@ def main() -> int:
                 page.wait_for_timeout(300)
                 page.click('[data-turn="1"]')
                 page.wait_for_timeout(500)
-                heard[how] = (bare, own, went, back, on_now())
+                on_two = on_now()
+                frame.locator(".slide.on .wide").click()  # a box on slide 2 picked, then ‹ (drawn again, walked on)
+                page.wait_for_timeout(300)
+                picked_before = page.is_visible("[data-picked]")
+                page.click('[data-turn="-1"]')
+                end = time.time() + 8
+                while on_now() != 1 and time.time() < end:
+                    page.wait_for_timeout(200)
+                page.wait_for_timeout(600)
+                heard[how] = (bare, own, went, back, on_two, (on_now(), picked_before, page.is_visible("[data-picked]")))
             check(
                 "decks that turn on a click heard by the document or the body's onclick: no turn on a click in 미리보기; "
                 "a button and a pointer element with its own handler work; › turns (also with an element picked "
-                "under its click), ‹ goes back",
-                heard == {"document": (1, ("1", "1", 1), 2, 1, 2), "body": (1, ("1", "1", 1), 2, 1, 2)},
+                "under its click), ‹ goes back and lets go of what was picked on the slide left",
+                heard
+                == {
+                    "document": (1, ("1", "1", 1), 2, 1, 2, (1, True, False)),
+                    "body": (1, ("1", "1", 1), 2, 1, 2, (1, True, False)),
+                },
                 str(heard),
             )
 

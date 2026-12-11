@@ -1085,9 +1085,10 @@
     var n = currentUnit();
     var el = n ? unitEl(n) : null, h = 0;
     if (el) {
-      var all = el.querySelectorAll("[class]");
+      // (the slide's own class and style too: a step may only change those — a zoom into one of its parts)
+      var all = [el].concat(Array.prototype.slice.call(el.querySelectorAll("[class]")));
       for (var i = 0; i < all.length; i++) {
-        var c = all[i].getAttribute("class");
+        var c = (all[i].getAttribute("class") || "") + (i ? "" : "|" + (all[i].getAttribute("style") || ""));
         for (var j = 0; j < c.length; j++) h = (h * 31 + c.charCodeAt(j)) | 0;
       }
     }
@@ -1148,8 +1149,9 @@
   // did the deck move the way asked? (a key or a click that turned it the other way does not count)
   function wentWay(dir, a, b) {
     if (b.n !== a.n) return dir === "next" ? b.n > a.n : b.n < a.n;
-    if (b.shown !== a.shown) return dir === "next" ? b.shown > a.shown : b.shown < a.shown;
-    return b.look !== a.look; // (a step that only changes a highlight)
+    // a step inside the slide counts whichever way what is shown changes: a deck's step on may hide parts (a zoom
+    // into one of them) as well as reveal them
+    return b.shown !== a.shown || b.look !== a.look;
   }
   // One press that turns the deck the way asked. Keys first; to go on, a deck that answers no key gets a click of
   // this frame's own (such a deck turns forward on any click, so a click is never used to go back). then(changed)
@@ -1221,7 +1223,10 @@
         if (changed && currentUnit() === from && tries++ < 60) return again();
         if (!changed && dir < 0) {
           // a deck that cannot be turned back (it only goes on, by a click): drawn again and walked on to the slide
-          // before, out of sight
+          // before, out of sight. What is picked is let go first: it is on the slide being left (as when a slide
+          // goes out of sight), and the new preview would pick it again
+          flushNudge();
+          if (selected) select(null);
           say("goto", { n: to });
           return;
         }
