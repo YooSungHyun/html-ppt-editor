@@ -44,7 +44,16 @@
     // the open text takes the pointer and a selection even where the page turned them off (a deck's slides that are
     // pointer-events:none, user-select:none), so the caret can be put and words chosen in it
     ".hpe-editing,.hpe-editing *{pointer-events:auto!important;-webkit-user-select:text!important;user-select:text!important}" +
-    "html.hpe-hit *{pointer-events:auto!important}";
+    // in hand-editing mode the texts and pictures take the pointer even where the page turned it off (a presenting
+    // deck's slides are pointer-events:none so that a click anywhere turns the slide): they show the text cursor and
+    // the outline, and a click lands on them. Boxes and decorations keep the page's setting, so a decoration laid over
+    // a text does not catch the clicks meant for it. (The preview tab leaves the page as it is.)
+    "html.hpe-edit [data-hpe-t],html.hpe-edit [data-hpe-t] *,html.hpe-edit [data-hpe-y],html.hpe-edit [data-hpe-y] *," +
+    "html.hpe-edit img[data-hpe-e]{pointer-events:auto!important}" +
+    "html.hpe-hit *{pointer-events:auto!important}" +
+    // (while the caret is put at the pointer: only the open text is hit, not a text of a slide faded out above it)
+    "html.hpe-caret.hpe-edit *{pointer-events:none!important}" +
+    "html.hpe-caret.hpe-edit .hpe-editing,html.hpe-caret.hpe-edit .hpe-editing *{pointer-events:auto!important}";
   (document.head || root).appendChild(style);
   if (editMode) root.classList.add("hpe-edit");
 
@@ -75,22 +84,24 @@
     }
     return false;
   }
-  // What a press or click in hand-editing mode is on. A page may turn pointer events off where its text is (a deck
-  // whose slides are all pointer-events:none, so that a click anywhere turns the page): the click then lands on <body>
-  // or on a box around the text. The elements under the pointer are then looked up with pointer events on, among what
-  // can be seen and above what the page itself hit: the text whose letters are under the pointer; on a bare <body>,
-  // failing that, the topmost element of the document there.
+  // What a press or click in hand-editing mode is on. Texts and pictures take the pointer in this mode (see the marks
+  // above), but a click on a bare spot of a page that turned pointer events off lands on <body> or on a box around the
+  // text, and a text the page has faded out (opacity 0, a slide not shown) may lie over the one shown. The elements
+  // under the pointer are then looked up with pointer events on, among what can be seen and above what the page itself
+  // hit: the text whose letters are under the pointer; on a bare spot, failing that, the topmost element there.
   function under(ev) {
     var t = ev.target;
-    if (!t || t.nodeType !== 1 || textBlock(t) || ev.clientX == null || !document.elementsFromPoint) return t;
-    var bare = t === document.body || t === root;
+    if (!t || t.nodeType !== 1 || ev.clientX == null || !document.elementsFromPoint) return t;
+    var hidden = !!textBlock(t) && !seen(t); // a text that cannot be seen took the click: as if nothing had
+    if (textBlock(t) && !hidden) return t;
+    var bare = hidden || t === document.body || t === root;
     root.classList.add("hpe-hit");
     var stack = document.elementsFromPoint(ev.clientX, ev.clientY);
     root.classList.remove("hpe-hit");
     var thing = null;
     for (var i = 0; i < stack.length; i++) {
       var el = stack[i];
-      if (el === t || el === document.body || el === root) break;
+      if ((el === t && !hidden) || el === document.body || el === root) break;
       if (!seen(el)) continue;
       var b = textBlock(el);
       if (b && overText(b, ev.clientX, ev.clientY)) return el;
@@ -291,6 +302,7 @@
     var el = editing.el;
     var range = null;
     if (x != null) {
+      root.classList.add("hpe-caret");
       if (document.caretRangeFromPoint) range = document.caretRangeFromPoint(x, y);
       else if (document.caretPositionFromPoint) {
         var p = document.caretPositionFromPoint(x, y);
@@ -299,6 +311,7 @@
           range.setStart(p.offsetNode, p.offset);
         }
       }
+      root.classList.remove("hpe-caret");
     }
     if (!range || !el.contains(range.startContainer)) {
       range = document.createRange();

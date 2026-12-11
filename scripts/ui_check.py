@@ -2097,6 +2097,16 @@ def main() -> int:
             pres_file = Path(data) / "presenting.html"
             pres_file.write_text(pres_html, encoding="utf-8")
             doc_pr, frame = upload(pres_file)
+            point = """(id) => { const r = document.getElementById(id).getBoundingClientRect();
+                const e = document.elementFromPoint(r.left + 30, r.top + r.height / 2);
+                return e.id || e.tagName; }"""
+            hit_edit = view().evaluate(point, "d1")  # 편집: the page's pointer-events:none is off for the texts
+            cursor_edit = view().evaluate("() => getComputedStyle(document.getElementById('d1')).cursor")
+            page.click('[data-tab="view"]')
+            page.wait_for_timeout(300)
+            hit_view = view().evaluate(point, "d1")  # 미리보기: the page as it is
+            page.click('[data-tab="edit"]')
+            page.wait_for_timeout(300)
 
             def pres_state():
                 return view().evaluate(
@@ -2134,10 +2144,47 @@ def main() -> int:
                 and '<h1 id="d1">첫 장 제목 고침 b</h1>' in got
                 and got == pres_html.replace("첫 장 제목</h1>", "첫 장 제목 고침 b</h1>")
                 and turned["slide"] == 1
-                and third == {"slide": 1, "open": "d2"},
-                f"{opened} {second} {turned} {third}",
+                and third == {"slide": 1, "open": "d2"}
+                and hit_edit == "d1"
+                and cursor_edit == "text"
+                and hit_view == "BODY",
+                f"{opened} {second} {turned} {third} hit edit={hit_edit} cursor={cursor_edit} view={hit_view}",
             )
             page.screenshot(path=str(out / "PR-presenting.png"))
+
+            # a deck whose slides not shown are only faded out (opacity 0, no visibility:hidden) and lie over the one
+            # shown: a click opens the text that can be seen, with the caret where it was clicked
+            fade_html = (
+                '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>흐린 장</title><style>\n'
+                "body{margin:0;height:100vh;font:28px sans-serif}\n"
+                ".s{position:absolute;inset:0;padding:60px;opacity:0;pointer-events:none;background:#fff}\n"
+                ".s.on{opacity:1}\n"
+                "</style></head><body>\n"
+                '<section class="s on"><h1 id="f1">보이는 제목입니다</h1></section>\n'
+                '<section class="s"><h1 id="f2">가려진 제목입니다</h1></section>\n'
+                "</body></html>\n"
+            )
+            fade_file = Path(data) / "faded.html"
+            fade_file.write_text(fade_html, encoding="utf-8")
+            doc_fd, frame = upload(fade_file)
+            fb1 = frame.locator("#f1").bounding_box()
+            page.mouse.click(fb1["x"] + 4, fb1["y"] + fb1["height"] / 2)  # before the first letter
+            page.wait_for_timeout(400)
+            fade_open = view().evaluate("() => (document.querySelector('.hpe-editing') || {}).id || null")
+            page.keyboard.type("X")
+            page.keyboard.press("Escape")  # (discards: nothing is saved)
+            page.wait_for_timeout(300)
+            page.mouse.click(fb1["x"] + 4, fb1["y"] + fb1["height"] / 2)
+            page.wait_for_timeout(400)
+            page.keyboard.type("앞")
+            page.click('[data-cmd="save"]')
+            got = wait_source(doc_fd, lambda t: "앞" in t, "faded")
+            check(
+                "faded deck (slides not shown are opacity 0 over the one shown): a click opens the text that can be seen, "
+                "the caret where it was clicked",
+                fade_open == "f1" and '<h1 id="f1">앞보이는 제목입니다</h1>' in got and "가려진 제목입니다</h1>" in got,
+                f"open={fade_open} {next((ln for ln in got.splitlines() if 'f1' in ln), '')}",
+            )
 
             # two formats in a row on the same words (back on the slides document)
             page.goto(base + f"/docs/{doc_w}")
