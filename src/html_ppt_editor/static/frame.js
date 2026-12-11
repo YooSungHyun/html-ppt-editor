@@ -1040,9 +1040,32 @@
   // In 편집 (and while going back to a slide out of sight) a page's view transitions — a zoom from one slide to the
   // next — are skipped: the slide changes at once, as in PowerPoint's editing view. While one runs, the whole page
   // takes the clicks and nothing on it can be picked (a deck's zoom may last two seconds).
+  // In 미리보기 a transition started by a key this frame sent is watched: whether its update itself changed what is
+  // shown is measured around the update, so a step drawn inside a transition counts and what the page animates
+  // meanwhile does not (see press).
+  var transitionStep = null; // {done, changed} of a transition started by this frame's own key
   if (document.startViewTransition) {
     var viewTransition = document.startViewTransition;
     document.startViewTransition = function (update) {
+      if (!editMode && !jumping && synthetic) {
+        var mark = (transitionStep = { done: false, changed: false });
+        var run = typeof update === "function" ? update : update && update.update;
+        var measured = function () {
+          var a = JSON.stringify(state());
+          return Promise.resolve(run && run.apply(this, arguments)).then(
+            function (r) {
+              mark.changed = JSON.stringify(state()) !== a;
+              mark.done = true;
+              return r;
+            },
+            function (e) {
+              mark.done = true;
+              throw e;
+            }
+          );
+        };
+        return viewTransition.call(document, typeof update === "function" ? measured : Object.assign({}, update, { update: measured }));
+      }
       if (!editMode && !jumping) return viewTransition.apply(document, arguments);
       var done = Promise.resolve().then(function () {
         if (typeof update === "function") return update();
@@ -1162,6 +1185,7 @@
       if (i >= keys.length) return then(false);
       var key = keys[i++];
       var before = state();
+      transitionStep = null;
       if (key === "click") sendClick(dir);
       else sendKey(key);
       finishTransitions();
@@ -1169,16 +1193,34 @@
         navKey[dir] = key;
         return then(true);
       }
-      afterPaint(function () {
-        // (a page that turns a moment later: a view transition, a timer). Only another slide counts then: what a page
-        // animates by itself (a clock, a style changed on every frame) changes while it waits, and a key the page did
-        // not answer must not pass for a step; a step inside the slide counts only when it came with the key, above
-        var now = state();
-        if (now.n !== before.n && wentWay(dir, before, now)) {
+      var watched = transitionStep;
+      // Again once the microtasks the key queued have run (a page that draws its step in a promise, a framework's
+      // update, the editor's own stand-in for a view transition): nothing the page animates by itself (a timer, a
+      // frame callback) can run before that, so a change then is still the key's
+      var hop = Promise.resolve();
+      for (var h = 0; h < 4; h++) hop = hop.then(function () {});
+      hop.then(function () {
+        finishTransitions();
+        if (wentWay(dir, before, state())) {
           navKey[dir] = key;
-          then(true);
-        } else tryKey();
+          return then(true);
+        }
+        later(0);
       });
+      // A moment later (a page that turns after a frame or a timer): another slide counts; a step inside the slide only
+      // when a transition the key started changed what is shown in its own update — what the page animates by itself
+      // changes meanwhile and must not pass for a step
+      function later(waited) {
+        afterPaint(function () {
+          var now = state();
+          if (now.n !== before.n ? wentWay(dir, before, now) : !!(watched && watched.done && watched.changed)) {
+            navKey[dir] = key;
+            return then(true);
+          }
+          if (watched && !watched.done && waited < 8) return later(waited + 1); // (the transition is still on its way)
+          tryKey();
+        });
+      }
     })();
   }
   var lastUnit = -1;

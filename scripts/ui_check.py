@@ -2447,6 +2447,49 @@ def main() -> int:
                 str(turned),
             )
 
+            # key decks that draw their steps a little after the key — in a promise (as a framework does) or inside a view
+            # transition (D-2): in both tabs each arrow turns exactly one slide, in the same preview
+            def stepped(how):
+                apply = "Promise.resolve().then(f)" if how == "promise" else "(document.startViewTransition?document.startViewTransition(f):f())"
+                return (
+                    '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>늦게 그리는 단계</title><style>\n'
+                    "html,body{margin:0;height:100%;font:24px sans-serif}.slide{position:absolute;inset:0;padding:60px;display:none}"
+                    ".slide.on{display:block}.f{visibility:hidden}.f.shown{visibility:visible}\n</style></head><body>\n"
+                    '<section class="slide on"><h1>첫 장</h1><p class="f">하나</p><p class="f">둘</p></section>\n'
+                    '<section class="slide"><h1>둘째 장</h1><p class="f">셋</p></section>\n<section class="slide"><h1>셋째 장</h1></section>\n'
+                    "<script>\nconst SL=[...document.querySelectorAll('.slide')];let i=0,st=0;const F=SL.map(s=>[...s.querySelectorAll('.f')]);\n"
+                    "function paint(){SL.forEach((s,k)=>s.classList.toggle('on',k===i));F[i].forEach((f,k)=>f.classList.toggle('shown',k<st))}\n"
+                    "function fwd(){if(st<F[i].length)st++;else if(i<SL.length-1){i++;st=0}paint()}\n"
+                    "function back(){if(st>0)st--;else if(i>0){i--;st=F[i].length}paint()}\n"
+                    "addEventListener('keydown',e=>{let f=e.key==='ArrowRight'?fwd:e.key==='ArrowLeft'?back:null;if(!f)return;e.preventDefault();"
+                    + apply
+                    + "});\n</script></body></html>\n"
+                )
+
+            later_steps = {}
+            for how in ("promise", "transition"):
+                f = Path(data) / f"stepped-{how}.html"
+                f.write_text(stepped(how), encoding="utf-8")
+                doc_ls, frame = upload(f)
+                for tab_name in ("edit", "view"):
+                    page.click(f'[data-tab="{tab_name}"]')
+                    page.wait_for_timeout(300)
+                    page.evaluate("() => { window.__shown = document.querySelector('iframe[data-frame]'); }")
+                    seq = []
+                    for d in (1, 1, -1, -1):
+                        page.click(f'[data-turn="{d}"]')
+                        page.wait_for_timeout(900)
+                        seq.append(view().evaluate("[...document.querySelectorAll('.slide')].findIndex(s => s.classList.contains('on')) + 1"))
+                    same = page.evaluate("() => window.__shown === document.querySelector('iframe[data-frame]')")
+                    later_steps[f"{how}/{tab_name}"] = (seq, same)
+                page.click('[data-tab="edit"]')
+            check(
+                "key decks that draw their steps in a promise or a view transition: each arrow turns exactly one slide, in "
+                "both tabs, in the same preview",
+                all(v == ([2, 3, 2, 1], True) for v in later_steps.values()) and len(later_steps) == 4,
+                str(later_steps),
+            )
+
             # decks that turn on a click heard by the document, or by the body's onclick: in 미리보기 a click on the
             # slide does not turn them either, while a button and an element with a pointer and a handler of its own
             # still work, and the arrows turn them
