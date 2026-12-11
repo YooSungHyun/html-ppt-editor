@@ -2363,6 +2363,57 @@ def main() -> int:
             )
             page.screenshot(path=str(out / "PP-arrows.png"))
 
+            # decks that turn on a click heard by the document, or by the body's onclick: in 미리보기 a click on the
+            # slide does not turn them either, while a button and an element with a pointer and a handler of its own
+            # still work, and the arrows turn them
+            def click_deck(how):
+                body = '<body onclick="next()">' if how == "body" else "<body>"
+                listen = "document.addEventListener('click', next);" if how == "document" else ""
+                return (
+                    '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>누르면 넘김</title><style>\n'
+                    "html,body{margin:0;height:100%;font:24px sans-serif}.slide{position:absolute;inset:0;padding:60px;display:none}"
+                    ".slide.on{display:block}.go{cursor:pointer;padding:8px;background:#eee;display:inline-block}\n"
+                    f"</style></head>{body}\n"
+                    '<section class="slide on"><h1>첫 장</h1><button id="cb" onclick="this.textContent = +this.textContent + 1; event.stopPropagation()">0</button>'
+                    ' <span class="go" id="cg">0</span></section>\n'
+                    '<section class="slide"><h1>둘째 장</h1></section>\n<section class="slide"><h1>셋째 장</h1></section>\n'
+                    "<script>\nconst SL=[...document.querySelectorAll('.slide')];let i=0;\n"
+                    "function next(){i=Math.min(SL.length-1,i+1);SL.forEach((s,k)=>s.classList.toggle('on',k===i))}\n"
+                    f"{listen}\n"
+                    "document.getElementById('cg').addEventListener('click',e=>{e.currentTarget.textContent=+e.currentTarget.textContent+1;e.stopPropagation()});\n"
+                    "</script></body></html>\n"
+                )
+
+            heard = {}
+            for how in ("document", "body"):
+                f = Path(data) / f"click-{how}.html"
+                f.write_text(click_deck(how), encoding="utf-8")
+                doc_cd, frame = upload(f)
+                page.click('[data-tab="view"]')
+                page.wait_for_timeout(400)
+
+                def on_now():
+                    return view().evaluate("[...document.querySelectorAll('.slide')].findIndex(s => s.classList.contains('on')) + 1")
+
+                fb = page.locator("iframe[data-frame]").bounding_box()
+                page.mouse.click(fb["x"] + fb["width"] * 0.6, fb["y"] + fb["height"] * 0.85)  # a bare spot
+                page.wait_for_timeout(300)
+                bare = on_now()
+                frame.locator("#cb").click()
+                frame.locator("#cg").click()
+                page.wait_for_timeout(300)
+                own = (frame.locator("#cb").inner_text(), frame.locator("#cg").inner_text(), on_now())
+                page.click('[data-turn="1"]')
+                page.wait_for_timeout(400)
+                heard[how] = (bare, own, on_now())
+                page.click('[data-tab="edit"]')
+            check(
+                "decks that turn on a click heard by the document or the body's onclick: no turn on a click in 미리보기; "
+                "a button and a pointer element with its own handler work; the arrows turn",
+                heard == {"document": (1, ("1", "1", 1), 2), "body": (1, ("1", "1", 1), 2)},
+                str(heard),
+            )
+
             # two formats in a row on the same words (back on the slides document)
             page.goto(base + f"/docs/{doc_w}")
             expect(page.locator("iframe[data-frame][data-ready]")).to_be_attached(timeout=15000)

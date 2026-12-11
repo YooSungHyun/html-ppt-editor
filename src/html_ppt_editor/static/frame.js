@@ -767,7 +767,7 @@
   addEventListener("mouseup", pressDone, true);
   addEventListener("blur", pressDone);
   function onClick(ev) {
-      if (!editMode || uiPart(ev.target)) return;
+      if (!editMode || synthetic || uiPart(ev.target)) return;
       if (pressActed) {
         pressActed = false; // (acted on when pressed)
         ev.preventDefault();
@@ -1129,14 +1129,28 @@
     setTimeout(go, 150);
   }
   // one press of the key the page turns with; then(changed)
+  function sendClick(dir) {
+    // (a deck that turns only on a click: one of this frame's own, where a person would click — the right side to go
+    // on, the left edge to go back — and never on a link, a button or a control)
+    var x = dir === "next" ? innerWidth * 0.75 : innerWidth * 0.04, y = innerHeight / 2;
+    var t = document.elementFromPoint(x, y);
+    if (!t || t === root || meant(t)) t = document.body || root;
+    synthetic = true;
+    try {
+      t.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0 }));
+    } finally {
+      synthetic = false;
+    }
+  }
   function press(dir, then) {
-    var keys = navKey[dir] ? [navKey[dir]] : NAV[dir];
+    var keys = navKey[dir] ? [navKey[dir]] : NAV[dir].concat(["click"]);
     var i = 0;
     (function tryKey() {
       if (i >= keys.length) return then(false);
       var key = keys[i++];
       var before = JSON.stringify(state());
-      sendKey(key);
+      if (key === "click") sendClick(dir);
+      else sendKey(key);
       finishTransitions();
       if (JSON.stringify(state()) !== before) {
         navKey[dir] = key;
@@ -1226,18 +1240,37 @@
     })();
   }
 
-  // In 미리보기 a deck (a document with slides) is turned with the editor's arrows, not by a click anywhere: a click
-  // (or a right-click) on a spot that is not a link, a button, a form control or an element with a handler written
-  // on it does not reach the page's own handlers on the window (a deck's "a click anywhere = next slide"). In 편집
-  // the page's handlers never see a click (above).
-  var ACTIVE = "a[href],button,input,select,textarea,label,summary,details,video,audio,[onclick],[role=button],[tabindex]";
-  ["click", "contextmenu"].forEach(function (type) {
-    document.addEventListener(type, function (ev) {
-      if (editMode || (S.units || []).length < 2) return;
-      var t = ev.target;
-      if (t && t.nodeType === 1 && t.closest(ACTIVE)) return;
-      ev.stopPropagation(); // (bubbling, after the element's own handlers: only the window's are left out)
-    });
+  // In 미리보기 a deck (a document with slides) is turned with the editor's arrows, not by a click anywhere. A click
+  // (or a right-click) that is not on something meant to be clicked is stopped on its way in, at the window, so no
+  // handler of the page sees it, wherever it listens (the window, the document, the body's onclick). Meant to be
+  // clicked: a link, a button, a form control, an element with an onclick or a role of its own, or one that sets a
+  // pointer cursor itself (not inherited). The slides and the body/html around them do not count: a deck often puts
+  // a handler or a pointer on them to turn on any click. In 편집 the page's handlers never see a click (above).
+  var ACTIVE = "a[href],button,input,select,textarea,label,summary,details,video,audio,[onclick],[role=button],[role=link],[contenteditable]";
+  function unitOf(el) {
+    var k = el.getAttribute("data-hpe-e");
+    return k != null && (S.units || []).indexOf(+k) >= 0;
+  }
+  function meant(t) {
+    for (var a = t; a && a.nodeType === 1 && a !== document.body && a !== root; a = a.parentElement) {
+      if (unitOf(a)) return false; // (up to the slide: what is set on it or above is the deck's own)
+      if (a.matches(ACTIVE)) return true;
+      var cur = getComputedStyle(a).cursor;
+      if (cur === "pointer" && (!a.parentElement || getComputedStyle(a.parentElement).cursor !== "pointer")) return true;
+    }
+    return false;
+  }
+  ["click", "contextmenu", "auxclick"].forEach(function (type) {
+    addEventListener(
+      type,
+      function (ev) {
+        if (editMode || synthetic || (S.units || []).length < 2 || uiPart(ev.target)) return;
+        var t = ev.target;
+        if (t && t.nodeType === 1 && meant(t)) return;
+        ev.stopPropagation(); // (on the way in: the document, the body and the page's own window handlers after it)
+      },
+      true
+    );
   });
 
   // ── moving and sizing the picked element, as in PowerPoint ─────────
