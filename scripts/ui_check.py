@@ -2400,6 +2400,53 @@ def main() -> int:
                 f"next={st_next} back={st_back} same preview={st_same}",
             )
 
+            # decks that animate their slide's own style on every frame (D-1): a PageDown deck and a click-only deck —
+            # what changes by itself must not pass for a step: each arrow turns exactly one slide
+            def animated(kind):
+                listen = (
+                    "addEventListener('keydown',e=>{if(e.key==='PageDown'){e.preventDefault();go(i+1)}"
+                    "else if(e.key==='PageUp'){e.preventDefault();go(i-1)}});"
+                    if kind == "pgdn"
+                    else "document.addEventListener('click',()=>go(i+1));"
+                )
+                return (
+                    '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>움직이는 장</title><style>\n'
+                    "html,body{margin:0;height:100%;font:24px sans-serif}.slide{position:absolute;inset:0;padding:60px;display:none;"
+                    "outline:2px solid #9cf}.slide.on{display:block}\n</style></head><body>\n"
+                    '<section class="slide on"><h1>첫 장</h1></section>\n<section class="slide"><h1>둘째 장</h1></section>\n'
+                    '<section class="slide"><h1>셋째 장</h1></section>\n'
+                    "<script>\nconst SL=[...document.querySelectorAll('.slide')];let i=0;\n"
+                    "function go(n){i=Math.max(0,Math.min(SL.length-1,n));SL.forEach((s,k)=>s.classList.toggle('on',k===i))}\n"
+                    f"{listen}\n"
+                    "(function tick(){SL[i].style.outlineOffset=(performance.now()%9|0)+'px';requestAnimationFrame(tick)})();\n"
+                    "</script></body></html>\n"
+                )
+
+            turned = {}
+            for kind in ("pgdn", "click"):
+                f = Path(data) / f"animated-{kind}.html"
+                f.write_text(animated(kind), encoding="utf-8")
+                doc_an, frame = upload(f)
+
+                def an_now():
+                    return view().evaluate("[...document.querySelectorAll('.slide')].findIndex(s => s.classList.contains('on')) + 1")
+
+                seq = []
+                for d in (1, 1, -1):
+                    page.click(f'[data-turn="{d}"]')
+                    want = (seq[-1] if seq else 1) + d
+                    end = time.time() + 8
+                    while an_now() != want and time.time() < end:
+                        page.wait_for_timeout(150)
+                    page.wait_for_timeout(500)  # (nothing more happens after it)
+                    seq.append(an_now())
+                turned[kind] = seq
+            check(
+                "decks that animate their slide's own style (a PageDown deck, a click-only deck): each arrow turns exactly one slide",
+                turned == {"pgdn": [2, 3, 2], "click": [2, 3, 2]},
+                str(turned),
+            )
+
             # decks that turn on a click heard by the document, or by the body's onclick: in 미리보기 a click on the
             # slide does not turn them either, while a button and an element with a pointer and a handler of its own
             # still work, and the arrows turn them

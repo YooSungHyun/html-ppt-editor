@@ -1170,8 +1170,11 @@
         return then(true);
       }
       afterPaint(function () {
-        // (a page that turns a moment later: a view transition, a timer)
-        if (wentWay(dir, before, state())) {
+        // (a page that turns a moment later: a view transition, a timer). Only another slide counts then: what a page
+        // animates by itself (a clock, a style changed on every frame) changes while it waits, and a key the page did
+        // not answer must not pass for a step; a step inside the slide counts only when it came with the key, above
+        var now = state();
+        if (now.n !== before.n && wentWay(dir, before, now)) {
           navKey[dir] = key;
           then(true);
         } else tryKey();
