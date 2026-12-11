@@ -813,6 +813,9 @@ def join_blocks(src: str, k: int, key: str, merged: str) -> tuple[str, Written]:
 
 # ── properties of a picked element (Namo's 속성 dialog): only its start (and end) tag changes ──
 _LENGTH = re.compile(r"0|-?\d{1,4}(?:\.\d{1,3})?(?:em|rem|px|%)")
+# a place moved to by dragging (PowerPoint-like): an offset from where the element lies, in px, or added to an offset
+# the document's own CSS already gives it (calc(50% + 12px))
+_SHIFT = r"(?:-?\d{1,5}(?:\.\d{1,2})?px|calc\(-?\d{1,5}(?:\.\d{1,3})?(?:%|px|em|rem) [+-] \d{1,5}(?:\.\d{1,2})?px\))"
 PROPS: dict[str, tuple[re.Pattern, set[str] | None, str]] = {
     # property: (allowed value, the tags it is for (None: any), what it is called)
     "text-align": (re.compile(r"left|center|right|justify"), None, "정렬"),
@@ -821,8 +824,10 @@ PROPS: dict[str, tuple[re.Pattern, set[str] | None, str]] = {
     "line-height": (re.compile(r"\d(?:\.\d{1,2})?|\d{1,3}(?:\.\d{1,2})?(?:em|px|%)"), None, "줄 간격"),
     "margin-top": (_LENGTH, None, "위 여백"),
     "margin-bottom": (_LENGTH, None, "아래 여백"),
-    "width": (re.compile(_LENGTH.pattern + "|auto"), {"img", "video", "svg", "iframe", "table"}, "너비"),
-    "height": (re.compile(_LENGTH.pattern + "|auto"), {"img", "video", "svg", "iframe"}, "높이"),
+    "width": (re.compile(_LENGTH.pattern + "|auto"), None, "너비"),
+    "height": (re.compile(_LENGTH.pattern + "|auto"), None, "높이"),
+    "min-height": (re.compile(_LENGTH.pattern + "|auto"), None, "최소 높이"),
+    "translate": (re.compile(rf"none|{_SHIFT}(?: {_SHIFT})?"), None, "위치"),
     "vertical-align": (re.compile(r"top|middle|bottom"), {"td", "th"}, "세로 정렬"),
 }
 LIST_TAGS = {"ul", "ol"}

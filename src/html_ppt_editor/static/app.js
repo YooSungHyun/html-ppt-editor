@@ -385,9 +385,11 @@
     frame.setAttribute("data-frame", "");
     frame.inert = false;
     outgoing = { win: old.contentWindow, v: frameDrawnV, until: Date.now() + 5000 };
+    var hadKeys = document.activeElement === old;
     old.remove();
     if (carry) startTypeAhead();
-    if (scrolledMeanwhile) toFrame({ kind: "place", scroll: scrolledMeanwhile });
+    else if (hadKeys) frame.focus(); // (the keyboard stays with the preview: arrow keys move a picked element on)
+    if (scrolledMeanwhile) toFrame({ kind: "place", scroll: scrolledMeanwhile.scroll, unit: scrolledMeanwhile.unit, shown: scrolledMeanwhile.shown });
     scrolledMeanwhile = null;
     return carry;
   }
@@ -547,6 +549,10 @@
       showMenu(+m.x || 0, +m.y || 0);
     } else if (m.kind === "props") {
       openProps();
+    } else if (m.kind === "unit") {
+      showUnit(+m.n || 0, +m.of || 0);
+    } else if (m.kind === "box") {
+      saveBox(m);
     } else if (m.kind === "key") {
       if (m.name === "undo") $("[data-undo]").click();
       else if (m.name === "redo") $("[data-redo]").click();
@@ -556,8 +562,8 @@
       var unseen = Array.isArray(m.unmeasured) ? m.unmeasured.slice(0, 200) : [];
       post("/report", { v: m.v, errors: (m.errors || []).slice(0, 20), failed: (m.failed || []).slice(0, 20), overflow: over, unmeasured: unseen }).catch(function () {});
     } else if (m.kind === "where") {
-      view = { scroll: m.scroll || {}, storage: m.storage || null };
-      if (incoming) scrolledMeanwhile = view.scroll;
+      view = { scroll: m.scroll || {}, storage: m.storage || null, unit: +m.unit || 0, shown: +m.shown || 0 };
+      if (incoming) scrolledMeanwhile = view;
       clearTimeout(viewTimer);
       viewTimer = setTimeout(saveView, 1500);
     }
@@ -891,6 +897,7 @@
       });
       var html = name === "html";
       frames.hidden = html;
+      slidesBar.hidden = html || unitsOf < 2;
       sourceBox.hidden = !html;
       $(".stage").classList.toggle("editing", name === "edit");
       toFrame({ kind: "mode", on: name === "edit" });
@@ -901,6 +908,46 @@
   document.querySelectorAll("[data-tab]").forEach(function (b) {
     b.addEventListener("click", function () { showTab(b.getAttribute("data-tab")); });
   });
+  // ── slides: 이전 장 · n / N · 다음 장 (a deck's slides, the outline's units) ──
+  var slidesBar = $("[data-slides]");
+  var unitNow = 0, unitsOf = 0;
+  function showUnit(n, of) {
+    unitNow = n;
+    unitsOf = of;
+    slidesBar.hidden = of < 2 || tab === "html";
+    $("[data-slide-at]").textContent = n ? n + " / " + of : "– / " + of;
+    slidesBar.querySelector('[data-slide="-1"]').disabled = !n || n <= 1;
+    slidesBar.querySelector('[data-slide="1"]').disabled = !n || n >= of;
+  }
+  slidesBar.querySelectorAll("[data-slide]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      hideMenu();
+      toFrame({ kind: "slide", dir: +b.getAttribute("data-slide") });
+    });
+  });
+  // a move or a new size made by dragging in the preview (or the arrow keys): the element's own declarations
+  function saveBox(m) {
+    var el = m.el;
+    if (!el || el.k == null || !m.style || typeof m.style !== "object") return;
+    var style = {};
+    Object.keys(m.style).forEach(function (k) {
+      if (/^(translate|width|height|min-height)$/.test(k) && typeof m.style[k] === "string") style[k] = m.style[k];
+    });
+    if (!Object.keys(style).length) return;
+    setOpsBusy(true);
+    flushFor(pickSeq)
+      .then(function () { return post("/props", { k: el.k, key: el.key, style: style }); })
+      .then(function (d) {
+        if (typeof d.v === "number") mine[d.v] = true;
+        reselect = d.select;
+        if (!d.changed) setOpsBusy(false);
+      })
+      .catch(function (err) {
+        setOpsBusy(false);
+        toFrame({ kind: "unbox" });
+        flash(err.message);
+      });
+  }
   // device width: the whole stage, a tablet (768) or a phone (390) — kept for this document in this browser
   var WIDTH_KEY = "hpe-width-" + S.id;
   function setWidth(w) {

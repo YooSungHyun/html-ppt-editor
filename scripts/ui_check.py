@@ -22,12 +22,14 @@ import json
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.request
 import zipfile
+import zlib
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -2126,9 +2128,11 @@ def main() -> int:
             page.mouse.click(pb["x"] + 20, pb["y"] + pb["height"] / 2)  # the body text: the title is saved
             page.wait_for_timeout(400)
             second = pres_state()
-            page.keyboard.press("Escape")
+            page.keyboard.press("Escape")  # the text closes; the paragraph stays picked
             got = wait_source(doc_pr, lambda t: "고침 b" in t, "pres")
-            page.keyboard.press("ArrowRight")  # no text open: the deck's own keys turn the slide
+            page.keyboard.press("Escape")  # nothing picked
+            page.wait_for_timeout(200)
+            page.keyboard.press("ArrowRight")  # nothing picked: the deck's own keys turn the slide
             page.wait_for_timeout(300)
             turned = pres_state()
             tb = frame.locator("#d2").bounding_box()
@@ -2185,6 +2189,137 @@ def main() -> int:
                 fade_open == "f1" and '<h1 id="f1">앞보이는 제목입니다</h1>' in got and "가려진 제목입니다</h1>" in got,
                 f"open={fade_open} {next((ln for ln in got.splitlines() if 'f1' in ln), '')}",
             )
+
+            # PowerPoint-like: a deck zoomed to half its size that shows one slide at a time (its parts one press at a
+            # time). 이전 장 / 다음 장 turn it; the picked element moves by its frame's edge, sizes by a handle, and
+            # nudges with the arrow keys (one version for a run); after each redraw, and after an undo, the same slide
+            # with the same parts is shown
+            def png_of(w, h, rgb):  # (a picture that draws: the deck is looked at in the screenshot)
+                rows = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+
+                def chunk(kind, body):
+                    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+                head = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+                return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+            red_uri = "data:image/png;base64," + base64.b64encode(png_of(20, 10, (220, 40, 40))).decode()
+            zoom_html = (
+                '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>줄인 덱</title><style>\n'
+                "html,body{margin:0;height:100%;overflow:hidden;background:#fff;font:24px sans-serif}\n"
+                ".stage{position:absolute;left:0;top:0;width:1600px;height:900px;transform-origin:0 0;transform:scale(.5)}\n"
+                ".slide{position:absolute;inset:0;padding:80px;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .4s}\n"
+                ".slide.on{opacity:1;visibility:visible}.f{opacity:0;transition:opacity .3s}.f.shown{opacity:1}\n"
+                "</style></head><body><div class=\"stage\">\n"
+                '<section class="slide on"><h1 id="z1">첫 장</h1></section>\n'
+                '<section class="slide"><h1 id="z2">둘째 장</h1><p class="f" id="zf1">하나</p><p class="f" id="zf2">둘</p></section>\n'
+                f'<section class="slide"><h1 id="z3">셋째 장</h1><img id="zim" src="{red_uri}" width="200" height="100" alt="빨강"></section>\n'
+                "</div><script>\n"
+                "const SL=[...document.querySelectorAll('.slide')];let i=0,st=0;const fr=SL.map(s=>[...s.querySelectorAll('.f')]);\n"
+                "function paint(){SL.forEach((s,k)=>s.classList.toggle('on',k===i));fr[i].forEach((f,k)=>f.classList.toggle('shown',k<st))}\n"
+                "function next(){if(st<fr[i].length)st++;else if(i<SL.length-1){i++;st=0}paint()}\n"
+                "function prev(){if(st>0)st--;else if(i>0){i--;st=fr[i].length}paint()}\n"
+                "addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key===' '){e.preventDefault();next()}"
+                "else if(e.key==='ArrowLeft'){e.preventDefault();prev()}});\n"
+                "addEventListener('click',()=>next());\n</script></body></html>\n"
+            )
+            zoom_file = Path(data) / "zoomed.html"
+            zoom_file.write_text(zoom_html, encoding="utf-8")
+            doc_z, frame = upload(zoom_file)
+
+            def zst():
+                return view().evaluate(
+                    """() => ({ slide: [...document.querySelectorAll('.slide')].findIndex(s => s.classList.contains('on')) + 1,
+                    shown: [...document.querySelectorAll('.f.shown')].map(e => e.id).join(',') })"""
+                )
+
+            def drawn_v():
+                return int(page.locator("iframe[data-frame]").get_attribute("data-ready") or -1)
+
+            def wait_new(before):
+                # the server's version changes from `before`, and that version is the one drawn
+                end = time.time() + 15
+                while time.time() < end:
+                    v = server_label(doc_z)
+                    if v != before and drawn_v() == v:
+                        break
+                    page.wait_for_timeout(200)
+                page.wait_for_timeout(300)
+                return server_label(doc_z)
+
+            def part(name):
+                fb = page.locator("iframe[data-frame]").bounding_box()
+                r = view().evaluate(
+                    "(n) => { const p = document.querySelector('hpe-part[data-part=' + n + ']'); if (!p || getComputedStyle(p).display === 'none') return null;"
+                    " const r = p.getBoundingClientRect(); return { x: r.x + r.width / 4, y: r.y + r.height / 4 }; }",  # (off the handles)
+                    name,
+                )
+                return (fb["x"] + r["x"], fb["y"] + r["y"]) if r else None
+
+            def drag(at, dx, dy):
+                page.mouse.move(at[0], at[1])
+                page.mouse.down()
+                for i in range(1, 11):
+                    page.mouse.move(at[0] + dx * i / 10, at[1] + dy * i / 10)
+                page.mouse.up()
+
+            def tag_of(doc, id_):
+                return re.search(rf'<[a-z0-9]+ id="{id_}"[^>]*>', source(doc)).group(0)
+
+            z_start = (zst(), page.inner_text("[data-slide-at]"))
+            page.click('[data-slide="1"]')
+            page.wait_for_timeout(400)
+            z_next = (zst(), page.inner_text("[data-slide-at]"))
+            zb = frame.locator("#z2").bounding_box()
+            page.mouse.click(zb["x"] + 10, zb["y"] + zb["height"] / 2)  # the title: opened and picked
+            page.wait_for_timeout(300)
+            page.keyboard.press("Escape")  # closed, still picked
+            page.keyboard.press("Escape")  # nothing picked: → shows the slide's first part
+            page.keyboard.press("ArrowRight")
+            page.wait_for_timeout(400)
+            z_part = zst()
+            page.mouse.click(zb["x"] + 10, zb["y"] + zb["height"] / 2)
+            page.wait_for_timeout(300)
+            page.keyboard.press("Escape")
+            v0 = server_label(doc_z)
+            drag(part("left"), 50, 25)  # 50, 25 screen pixels = 100, 50 of the deck (zoomed to half)
+            v_moved = wait_new(v0)
+            z_moved = (tag_of(doc_z, "z2"), zst(), page.inner_text("[data-slide-at]"))
+            page.click("[data-undo]")
+            wait_new(v_moved)
+            z_undo = (tag_of(doc_z, "z2"), zst())
+            page.click('[data-slide="1"]')
+            page.wait_for_timeout(500)
+            ib = frame.locator("#zim").bounding_box()
+            page.mouse.click(ib["x"] + 20, ib["y"] + 20)  # the picture: picked
+            page.wait_for_timeout(300)
+            v1 = server_label(doc_z)
+            se = part("se")
+            drag((se[0] - 1, se[1]), 30, 12)  # its corner: the shape is kept
+            v_sized = wait_new(v1)
+            z_sized = (tag_of(doc_z, "zim"), zst())
+            for _ in range(3):
+                page.keyboard.press("ArrowRight")
+            page.keyboard.press("Shift+ArrowDown")
+            wait_new(v_sized)
+            z_nudged = (tag_of(doc_z, "zim"), zst(), server_label(doc_z))
+            check(
+                "PowerPoint-like: 이전/다음 장 turn a one-slide-at-a-time deck; a picked element moves by its edge and "
+                "sizes by a handle (a zoomed deck's scale taken in), arrow keys nudge it (one version); the slide and "
+                "its shown parts stay after each redraw and an undo",
+                z_start == ({"slide": 1, "shown": ""}, "1 / 3")
+                and z_next == ({"slide": 2, "shown": ""}, "2 / 3")
+                and z_part == {"slide": 2, "shown": "zf1"}
+                and z_moved == ('<h1 id="z2" style="translate: 100px 50px">', {"slide": 2, "shown": "zf1"}, "2 / 3")
+                and z_undo == ('<h1 id="z2">', {"slide": 2, "shown": "zf1"})
+                and z_sized[0] == f'<img id="zim" src="{red_uri}" width="200" height="100" alt="빨강" style="width: 260px; height: 130px">'
+                and z_sized[1]["slide"] == 3
+                and z_nudged[0].endswith('style="width: 260px; height: 130px; translate: 3px 10px">')
+                and z_nudged[1]["slide"] == 3
+                and z_nudged[2] == v_sized + 1,
+                f"{z_start} {z_next} {z_part} {z_moved} {z_undo} {z_sized[0][-60:]} {z_sized[1]} {z_nudged[0][-70:]} {z_nudged[1:]}",
+            )
+            page.screenshot(path=str(out / "PP-moved-sized.png"))
 
             # two formats in a row on the same words (back on the slides document)
             page.goto(base + f"/docs/{doc_w}")

@@ -56,6 +56,10 @@ def _script_safe(text: str) -> str:
     return text.replace("</script", "<\\/script").replace("<!--", "<\\!--")
 
 
+def _small_int(value) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 100000 else 0
+
+
 def frame_html(doc_id: str, src: str, version: int, view: dict | None) -> str:
     stamped, frag_src, elems = htmldoc.stamp(src)
     storage = (view or {}).get("storage") or {}
@@ -70,6 +74,10 @@ def frame_html(doc_id: str, src: str, version: int, view: dict | None) -> str:
         # the slides/cards (the outline's units), as element markers in order: measured for overflow
         "units": [k for u in htmldoc.units(src) for k, e in enumerate(elems) if e.node == u.node],
         "scroll": (view or {}).get("scroll") or {},
+        # the slide the person was on, and how many of its parts were shown: a deck that shows one slide at a time
+        # is turned back to it after a redraw
+        "unit": _small_int((view or {}).get("unit")),
+        "shown": _small_int((view or {}).get("shown")),
     }
     hook = HOOK.replace("__SEED__", _script_safe(json.dumps(storage, ensure_ascii=False)))
     tail = (

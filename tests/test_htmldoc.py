@@ -693,7 +693,29 @@ def test_props_set_single_declarations_and_keep_the_others():
     with pytest.raises(htmldoc.DocError, match="줄 간격"):
         htmldoc.set_props(src, k, e.key, {"line-height": "1; background:url(x)"})
     with pytest.raises(htmldoc.DocError, match="너비"):
-        htmldoc.set_props(src, k, e.key, {"width": "50%"})  # a paragraph has no width to set here
+        htmldoc.set_props(src, k, e.key, {"width": "50%; color: red"})
+
+
+def test_moving_and_resizing_write_only_the_elements_own_declarations():
+    # dragging (as in PowerPoint): an offset from where the element lies, and a size, in its start tag only
+    src = '<body>\r\n  <div class="box" style="color: red">상자</div>\r\n  <p>글</p>\r\n</body>'
+    k, e = _el(src, "div")
+    out, did, sel = htmldoc.set_props(
+        src, k, e.key, {"translate": "12px -40.5px", "width": "320px", "min-height": "80px"}
+    )
+    assert out == src.replace(
+        'style="color: red"', 'style="color: red; translate: 12px -40.5px; width: 320px; min-height: 80px"'
+    )
+    assert "위치 12px -40.5px" in did and sel == k
+    k, e = _el(out, "div")
+    again, _, _ = htmldoc.set_props(out, k, e.key, {"translate": "calc(50% + 12px) 0px"})
+    assert 'translate: calc(50% + 12px) 0px;' in again
+    k, e = _el(src, "p")
+    para, _, _ = htmldoc.set_props(src, k, e.key, {"width": "200px", "height": "auto"})  # a text box is sized too
+    assert '<p style="width: 200px; height: auto">글</p>' in para
+    for bad in ("12px; color: red", "expression(1)", "calc(1px + 2px; x)", "12px 3px 4px", "url(x)"):
+        with pytest.raises(htmldoc.DocError, match="위치"):
+            htmldoc.set_props(src, k, e.key, {"translate": bad})
 
 
 def test_picture_size_alt_and_link_and_a_links_address():

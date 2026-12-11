@@ -184,9 +184,11 @@
   }
 
   function select(el, quiet, byPage) {
+    if (nudge && nudge.el !== el) flushNudge();
     if (selected) selected.classList.remove("hpe-sel");
     selected = el;
     if (el) el.classList.add("hpe-sel");
+    uiKick();
     if (quiet) return;
     // told once the saves before it are answered, so its number is the server's (byPage: the page asked for it)
     whenIdle(function () { if (selected === el) say("select", { el: el ? describe(el) : null, byPage: !!byPage }); });
@@ -222,7 +224,7 @@
     // typing session is going on: a version made elsewhere waits. A text that is only open (clicked, nothing typed)
     // is neither: a new version is drawn at once (the caret closes), and leaving does not ask.
     var on = !!(editing && changed(editing)) || busy();
-    var hold = on || !!(editing && session) || !!pendingReopen || pressing;
+    var hold = on || !!(editing && session) || !!pendingReopen || pressing || !!nudge || !!dragging;
     if (on !== lastDirty || hold !== lastHold) {
       lastDirty = on;
       lastHold = hold;
@@ -747,7 +749,7 @@
       clearTimeout(pressTimer);
       pressTimer = setTimeout(pressDone, 1500); // (a release this preview never hears)
       tellDirty();
-      if (!(waiting || closing)) return;
+      if (!(waiting || closing) || uiPart(ev.target)) return;
       var t = under(ev);
       if (editing && editing.el.contains(t) && t.tagName !== "IMG") return; // moving the caret in the open text
       var block = t.tagName === "IMG" ? null : textBlock(t);
@@ -765,7 +767,7 @@
   addEventListener("mouseup", pressDone, true);
   addEventListener("blur", pressDone);
   function onClick(ev) {
-      if (!editMode) return;
+      if (!editMode || uiPart(ev.target)) return;
       if (pressActed) {
         pressActed = false; // (acted on when pressed)
         ev.preventDefault();
@@ -801,7 +803,7 @@
   document.addEventListener(
     "contextmenu",
     function (ev) {
-      if (!editMode) return;
+      if (!editMode || uiPart(ev.target)) return;
       ev.preventDefault();
       ev.stopPropagation();
       var t = under(ev);
@@ -819,6 +821,7 @@
   document.addEventListener(
     "dblclick",
     function (ev) {
+      if (uiPart(ev.target)) return;
       var pic = editMode ? under(ev) : null;
       if (pic && pic.tagName === "IMG") {
         // a picture: its properties (size, alt text, link), as in Namo
@@ -839,7 +842,7 @@
     document.addEventListener(
       type,
       function (ev) {
-        if (!editMode) return;
+        if (!editMode || uiPart(ev.target)) return;
         if (editing && editing.el.contains(ev.target)) return;
         ev.stopPropagation(); // the page's own handlers (slide changes on click...) stay quiet while editing by hand
         if (type === "submit") ev.preventDefault();
@@ -857,6 +860,7 @@
   document.addEventListener(
     "keydown",
     function (ev) {
+      if (synthetic) return; // (a key this frame sends to the page to turn a slide)
       if (editing) {
         ev.stopPropagation(); // typing must not drive the page (arrow keys changing slides...)
         var composing = ev.isComposing || ev.keyCode === 229;
@@ -899,6 +903,15 @@
         say("ahead", { text: ev.key });
         return;
       }
+      var arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
+      if (arrow && selected && movable(selected) && seen(selected) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        // a picked element moves (Shift: by 10) — as in PowerPoint; with nothing picked the page's keys turn slides
+        ev.preventDefault();
+        ev.stopPropagation();
+        var by = ev.shiftKey ? 10 : 1;
+        nudgeBy(arrow[0] * by, arrow[1] * by);
+        return;
+      }
       var u2 = undoKey(ev);
       if (u2) {
         ev.preventDefault();
@@ -934,9 +947,12 @@
   // ── where the person is ────────────────────────────────────────────
   var told = null;
   function where() {
+    var n = (S.units || []).length ? currentUnit() : 0;
     return {
       scroll: { x: scrollX, y: scrollY, boxes: Object.keys(boxes).map(function (k) { return boxes[k]; }) },
       storage: window.__HPE_STORE__ ? window.__HPE_STORE__() : null,
+      unit: n,
+      shown: n ? shownIn(n) : 0,
     };
   }
   var lastWhere = "";
@@ -949,6 +965,7 @@
     say("where", w);
   }
   function tellWhere() {
+    if (jumping) return;
     clearTimeout(told);
     told = setTimeout(function () {
       var w = where();
@@ -968,6 +985,7 @@
         boxes[k] = { k: k, tag: t.tagName.toLowerCase(), id: t.id || null, l: t.scrollLeft, t: t.scrollTop };
       }
       tellWhere();
+      watchUnit();
     },
     true
   );
@@ -976,7 +994,7 @@
   // set again a few times while the page settles, until the person moves on their own.
   var moved = false;
   ["wheel", "touchstart", "pointerdown", "keydown"].forEach(function (type) {
-    addEventListener(type, function () { moved = true; }, { capture: true, passive: true });
+    addEventListener(type, function () { if (!synthetic) moved = true; }, { capture: true, passive: true });
   });
   function place(el, left, top) {
     if (Math.abs(el.scrollLeft - left) < 2 && Math.abs(el.scrollTop - top) < 2) return;
@@ -1004,6 +1022,450 @@
         window.scrollTo(s.x || 0, s.y || 0);
       }
     }
+  }
+
+  // ── slides: which one is shown, turning them, and the same one again after a redraw ──
+  // The slides are the outline's units. A deck that lays them out one after another is scrolled; a deck that shows
+  // one at a time (its own script toggles a class) is turned the way a person turns it, with the key it answers to:
+  // the first of → PageDown ↓ Space (← PageUp ↑ back) that changes what is shown. "What is shown" is the slide
+  // most in view and how many of its parts can be seen (a slide that reveals its parts one press at a time).
+  var synthetic = false; // a key this frame sends to the page itself (not the person's)
+  var jumping = false; // going back to the slide shown before a redraw (out of sight)
+  var NAV = { next: ["ArrowRight", "PageDown", "ArrowDown", " "], prev: ["ArrowLeft", "PageUp", "ArrowUp"] };
+  var CODE = {
+    ArrowRight: ["ArrowRight", 39], ArrowLeft: ["ArrowLeft", 37], ArrowDown: ["ArrowDown", 40], ArrowUp: ["ArrowUp", 38],
+    PageDown: ["PageDown", 34], PageUp: ["PageUp", 33], " ": ["Space", 32],
+  };
+  var navKey = { next: null, prev: null }; // the key this page turns with, once found
+  // In 편집 (and while going back to a slide out of sight) a page's view transitions — a zoom from one slide to the
+  // next — are skipped: the slide changes at once, as in PowerPoint's editing view. While one runs, the whole page
+  // takes the clicks and nothing on it can be picked (a deck's zoom may last two seconds).
+  if (document.startViewTransition) {
+    var viewTransition = document.startViewTransition;
+    document.startViewTransition = function (update) {
+      if (!editMode && !jumping) return viewTransition.apply(document, arguments);
+      var done = Promise.resolve().then(function () {
+        if (typeof update === "function") return update();
+        if (update && typeof update.update === "function") return update.update();
+      });
+      return { finished: done, ready: done, updateCallbackDone: done, skipTransition: function () {} };
+    };
+  }
+  function unitEl(n) {
+    var k = (S.units || [])[n - 1];
+    return k == null ? null : document.querySelector('[data-hpe-e="' + k + '"]');
+  }
+  function opacityOf(el) {
+    var o = 1;
+    for (var n = el; n && n.nodeType === 1 && o > 0; n = n.parentNode) o *= +getComputedStyle(n).opacity;
+    return o;
+  }
+  function currentUnit() {
+    var best = 0, score = 0;
+    for (var i = 1; i <= (S.units || []).length; i++) {
+      var el = unitEl(i);
+      if (!el || (el.checkVisibility && !el.checkVisibility({ visibilityProperty: true }))) continue;
+      var r = el.getBoundingClientRect();
+      var w = Math.min(r.right, innerWidth) - Math.max(r.left, 0), h = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
+      if (w <= 0 || h <= 0) continue;
+      var s = w * h * opacityOf(el);
+      if (s > score + 1) { score = s; best = i; }
+    }
+    return best;
+  }
+  function shownIn(n) {
+    var el = unitEl(n);
+    if (!el) return 0;
+    var all = el.querySelectorAll("*"), c = 0;
+    for (var i = 0; i < all.length; i++) if (seen(all[i])) c++;
+    return c;
+  }
+  function state() {
+    // (a step of a slide may only change classes, a highlight: that is a change too)
+    var n = currentUnit();
+    var el = n ? unitEl(n) : null, h = 0;
+    if (el) {
+      var all = el.querySelectorAll("[class]");
+      for (var i = 0; i < all.length; i++) {
+        var c = all[i].getAttribute("class");
+        for (var j = 0; j < c.length; j++) h = (h * 31 + c.charCodeAt(j)) | 0;
+      }
+    }
+    return { n: n, shown: n ? shownIn(n) : 0, look: h };
+  }
+  function finishTransitions() {
+    // (a slide fading in is taken as shown: what is shown is known at once)
+    if (!document.getAnimations || !window.CSSTransition) return;
+    document.getAnimations().forEach(function (a) {
+      if (a instanceof CSSTransition) try { a.finish(); } catch (e) { /* (not finishable) */ }
+    });
+  }
+  function sendKey(key) {
+    var c = CODE[key];
+    var t = document.activeElement && document.activeElement !== root ? document.activeElement : document.body || root;
+    synthetic = true;
+    try {
+      ["keydown", "keyup"].forEach(function (type) {
+        var ev = new KeyboardEvent(type, { key: key, code: c[0], bubbles: true, cancelable: true });
+        try {
+          Object.defineProperty(ev, "keyCode", { get: function () { return c[1]; } });
+          Object.defineProperty(ev, "which", { get: function () { return c[1]; } });
+        } catch (e) { /* (an older page reads keyCode) */ }
+        t.dispatchEvent(ev);
+      });
+    } finally {
+      synthetic = false;
+    }
+  }
+  function afterPaint(fn) {
+    var done = false;
+    var go = function () {
+      if (done) return;
+      done = true;
+      finishTransitions();
+      fn();
+    };
+    requestAnimationFrame(function () { requestAnimationFrame(go); });
+    setTimeout(go, 150);
+  }
+  // one press of the key the page turns with; then(changed)
+  function press(dir, then) {
+    var keys = navKey[dir] ? [navKey[dir]] : NAV[dir];
+    var i = 0;
+    (function tryKey() {
+      if (i >= keys.length) return then(false);
+      var key = keys[i++];
+      var before = JSON.stringify(state());
+      sendKey(key);
+      finishTransitions();
+      if (JSON.stringify(state()) !== before) {
+        navKey[dir] = key;
+        return then(true);
+      }
+      afterPaint(function () {
+        // (a page that turns a moment later: a view transition, a timer)
+        if (JSON.stringify(state()) !== before) {
+          navKey[dir] = key;
+          then(true);
+        } else tryKey();
+      });
+    })();
+  }
+  var lastUnit = -1;
+  function tellUnit() {
+    var n = currentUnit();
+    if (n !== lastUnit) {
+      var first = lastUnit === -1; // (the first word after a redraw: the pick there is the one asked for)
+      lastUnit = n;
+      say("unit", { n: n, of: (S.units || []).length });
+      // a picked element that went out of sight with its slide is let go (as PowerPoint does on another slide)
+      if (!first && selected && !jumping && !seen(selected)) {
+        flushNudge();
+        select(null);
+      }
+    }
+  }
+  var watchQueued = false;
+  function watchUnit() {
+    if (watchQueued || jumping || !(S.units || []).length) return;
+    watchQueued = true;
+    requestAnimationFrame(function () {
+      watchQueued = false;
+      if (jumping) return;
+      tellUnit();
+      tellWhere();
+    });
+  }
+  function turnSlide(dir) {
+    var total = (S.units || []).length;
+    var from = currentUnit();
+    var to = from + (dir > 0 ? 1 : -1);
+    if (!total || !from || to < 1 || to > total) return tellUnit();
+    if (editing) closeText(true);
+    flushNudge();
+    var el = unitEl(to);
+    if (el && seen(el)) {
+      // the slides lie one after another: the next one is scrolled to
+      el.scrollIntoView({ block: "start", inline: "start", behavior: "instant" });
+      return afterPaint(watchUnit);
+    }
+    var tries = 0;
+    (function again() {
+      press(dir > 0 ? "next" : "prev", function (changed) {
+        // (a press inside a slide that shows its parts one at a time: again, until the slide is another)
+        if (changed && currentUnit() === from && tries++ < 60) return again();
+        if (!changed && el) el.scrollIntoView({ block: "start", inline: "start", behavior: "instant" });
+        afterPaint(watchUnit);
+      });
+    })();
+  }
+  // after a redraw (out of sight, before it is shown): the slide shown before, with as many of its parts shown
+  function jumpBack(then) {
+    var want = +S.unit || 0, total = (S.units || []).length;
+    var target = want ? unitEl(want) : null;
+    if (!want || want > total || !target || seen(target)) return then(); // (laid out: its scroll is put back)
+    jumping = true;
+    var until = Date.now() + 2200, guard = 0;
+    var done = function () {
+      jumping = false;
+      then();
+    };
+    (function step() {
+      if (Date.now() > until || guard++ > 400) return done();
+      var cur = currentUnit();
+      if (!cur) return done();
+      if (cur !== want) return press(cur < want ? "next" : "prev", function (ch) { if (ch) step(); else done(); });
+      if (S.shown && shownIn(want) < S.shown) {
+        return press("next", function (ch) {
+          if (!ch) return done();
+          if (currentUnit() !== want) return press("prev", function () { done(); }); // (one too far: its last step)
+          step();
+        });
+      }
+      done();
+    })();
+  }
+
+  // ── moving and sizing the picked element, as in PowerPoint ─────────
+  // A frame of handles around the picked element, in this preview only (not part of the document). Its edges move
+  // the element, its eight handles size it; a picture, or a box with nothing in it, moves by its body as well. The
+  // arrow keys move it by 1 px (Shift: 10). What is done is written as the element's own declarations, in the
+  // document's CSS pixels (a zoomed deck's scale is measured): translate, an offset from where the element lies (so
+  // nothing around it moves); width; height (min-height for a box with text in it: it keeps room for more words).
+  var MEDIA = { IMG: 1, VIDEO: 1, SVG: 1, CANVAS: 1, IFRAME: 1, PICTURE: 1, OBJECT: 1, EMBED: 1 };
+  var HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+  var CURSOR = {
+    nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize",
+    n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize",
+  };
+  var ui = null, parts = {}, dragging = null, nudge = null, sent = null, uiRaf = 0;
+  function tagOf(el) { return (el.tagName || "").toUpperCase(); }
+  function uiPart(node) { return !!(ui && node && node.nodeType === 1 && (node === ui || ui.contains(node))); }
+  function movable(el) {
+    if (!el || el === document.body || el === root || !el.isConnected) return false;
+    var k = el.getAttribute("data-hpe-e");
+    return !(k != null && (S.units || []).indexOf(+k) >= 0); // a slide itself stays where it is
+  }
+  function hasText(el) { return !!textBlock(el) || !!el.querySelector("[data-hpe-t],[data-hpe-y]"); }
+  function uiMake() {
+    ui = document.createElement("hpe-ui");
+    ui.setAttribute("data-hpe", "");
+    ui.style.cssText = "all:initial;position:fixed;left:0;top:0;width:0;height:0;display:none;z-index:2147483647;pointer-events:none";
+    var part = function (name, css) {
+      var p = document.createElement("hpe-part");
+      p.setAttribute("data-part", name);
+      p.style.cssText = "all:initial;position:fixed;display:block;box-sizing:border-box;pointer-events:auto;" + css;
+      ui.appendChild(p);
+      parts[name] = p;
+    };
+    part("body", "cursor:move");
+    ["top", "right", "bottom", "left"].forEach(function (n) { part(n, "cursor:move"); });
+    HANDLES.forEach(function (h) {
+      part(h, "width:9px;height:9px;background:#fff;border:1.5px solid #2F9BD6;border-radius:2px;cursor:" + CURSOR[h]);
+    });
+    ["pointerdown", "pointermove", "pointerup", "pointercancel", "mousedown", "mouseup", "click", "dblclick", "contextmenu"].forEach(
+      function (type) { ui.addEventListener(type, uiEvent); }
+    );
+    root.appendChild(ui);
+  }
+  function pos(p, x, y, w, h) {
+    p.style.display = "block";
+    p.style.left = x + "px";
+    p.style.top = y + "px";
+    if (w != null) p.style.width = Math.max(0, w) + "px";
+    if (h != null) p.style.height = Math.max(0, h) + "px";
+  }
+  function uiKick() {
+    if (!uiRaf) uiRaf = requestAnimationFrame(uiDraw);
+  }
+  function uiDraw() {
+    uiRaf = 0;
+    var el = dragging ? dragging.el : selected;
+    var show = editMode && !jumping && movable(el) && seen(el);
+    if (!show) {
+      if (ui) ui.style.display = "none";
+      return;
+    }
+    if (!ui) uiMake();
+    ui.style.display = "block";
+    var r = el.getBoundingClientRect();
+    var B = 9; // the edges that move it, just outside the element
+    pos(parts.top, r.left - B, r.top - B, r.width + 2 * B, B);
+    pos(parts.bottom, r.left - B, r.bottom, r.width + 2 * B, B);
+    pos(parts.left, r.left - B, r.top, B, r.height);
+    pos(parts.right, r.right, r.top, B, r.height);
+    // (moved by its body too: a picture, or an empty box — never a text: a click in it puts the caret there)
+    if (MEDIA[tagOf(el)] || (!el.children.length && !hasText(el) && !el.textContent.trim())) pos(parts.body, r.left, r.top, r.width, r.height);
+    else parts.body.style.display = "none";
+    // the handles lie just outside the element, so a click inside it (a caret before the first letter) is its own
+    var small = r.width < 30 || r.height < 30;
+    var H = 9, cx = r.left + r.width / 2 - H / 2, cy = r.top + r.height / 2 - H / 2;
+    var at = {
+      nw: [r.left - H, r.top - H], n: [cx, r.top - H], ne: [r.right, r.top - H], e: [r.right, cy],
+      se: [r.right, r.bottom], s: [cx, r.bottom], sw: [r.left - H, r.bottom], w: [r.left - H, cy],
+    };
+    HANDLES.forEach(function (h) {
+      if (small && h.length === 1) parts[h].style.display = "none";
+      else pos(parts[h], at[h][0], at[h][1]);
+    });
+    uiRaf = requestAnimationFrame(uiDraw); // (it follows the element while it is picked: scrolling, a re-fit)
+  }
+  // the element's offset now: its own translate, else what the document's CSS gives it
+  function shiftOf(el) {
+    var v = el.style.getPropertyValue("translate") || getComputedStyle(el).translate || "none";
+    if (v === "none") return { x: "0px", y: "0px" };
+    var p = v.trim().split(/\s+(?![^(]*\))/);
+    return { x: p[0] || "0px", y: p[1] || "0px" };
+  }
+  function round1(n) { return Math.round(n * 10) / 10; }
+  function add(v, d) {
+    d = round1(d);
+    var m = /^(-?\d+(?:\.\d+)?)px$/.exec(v);
+    if (m) return round1(+m[1] + d) + "px";
+    var c = /^calc\((.+) ([+-]) (\d+(?:\.\d+)?)px\)$/.exec(v); // (an offset this editor wrote: calc(50% + 12px))
+    var head = c ? c[1] : v, n = (c ? (c[2] === "-" ? -1 : 1) * +c[3] : 0) + d;
+    if (!n) return head;
+    return "calc(" + head + (n < 0 ? " - " : " + ") + round1(Math.abs(n)) + "px)";
+  }
+  // how many screen pixels one CSS pixel of the element's offset moves it (a deck zoomed to fit; 0: it cannot move)
+  function scaleOf(el, base) {
+    var was = el.style.getPropertyValue("translate");
+    el.style.setProperty("translate", add(base.x, 0) + " " + add(base.y, 0));
+    var a = el.getBoundingClientRect();
+    el.style.setProperty("translate", add(base.x, 100) + " " + add(base.y, 100));
+    var b = el.getBoundingClientRect();
+    if (was) el.style.setProperty("translate", was);
+    else el.style.removeProperty("translate");
+    return { x: (b.left - a.left) / 100, y: (b.top - a.top) / 100 };
+  }
+  function apply(el, out) {
+    Object.keys(out).forEach(function (p) { el.style.setProperty(p, out[p]); });
+  }
+  function startDrag(ev, name) {
+    var el = selected;
+    if (!movable(el)) return;
+    flushNudge();
+    if (editing) closeText(true); // grabbing a text box's frame ends the typing in it (saved first)
+    var base = shiftOf(el);
+    var k = scaleOf(el, base);
+    if (!k.x || !k.y) {
+      say("hint", { text: "이 요소는 옮기거나 크기를 바꿀 수 없습니다 — 경로 막대에서 그것을 담은 요소를 고르세요." });
+      return;
+    }
+    var cs = getComputedStyle(el), r = el.getBoundingClientRect();
+    dragging = {
+      el: el, name: name, x0: ev.clientX, y0: ev.clientY, base: base, k: k, r0: r, moved: false, out: null,
+      style: el.getAttribute("style"),
+      shifted: !!el.style.getPropertyValue("translate"), // (an offset of its own already: kept as it is written)
+      w0: parseFloat(cs.width) || r.width / k.x,
+      h0: parseFloat(cs.height) || r.height / k.y,
+      media: !!MEDIA[tagOf(el)], text: hasText(el),
+    };
+    try { ev.target.setPointerCapture(ev.pointerId); } catch (e) { /* (captured by the browser anyway) */ }
+    pressing = true; // a version made elsewhere waits until it is let go
+    tellDirty();
+  }
+  function moveDrag(ev) {
+    var d = dragging;
+    if (!d.moved && Math.abs(ev.clientX - d.x0) < 3 && Math.abs(ev.clientY - d.y0) < 3) return;
+    d.moved = true;
+    var dx = (ev.clientX - d.x0) / d.k.x, dy = (ev.clientY - d.y0) / d.k.y;
+    var n = d.name, out = {};
+    if (n.length > 2) {
+      // an edge or the body: moved
+      out.translate = add(d.base.x, dx) + " " + add(d.base.y, dy);
+      apply(d.el, out);
+      d.out = out;
+      return;
+    }
+    var has = function (c) { return n.indexOf(c) >= 0; };
+    var w = d.w0, h = d.h0;
+    if (has("e")) w = d.w0 + dx;
+    if (has("w")) w = d.w0 - dx;
+    if (has("s")) h = d.h0 + dy;
+    if (has("n")) h = d.h0 - dy;
+    if (d.media && n.length === 2 && !ev.shiftKey) {
+      var f = Math.max(w / d.w0, h / d.h0); // a picture's corner keeps its shape (Shift: free)
+      w = d.w0 * f;
+      h = d.h0 * f;
+    }
+    w = Math.max(8, w);
+    h = Math.max(8, h);
+    if (has("e") || has("w") || d.media) out.width = round1(w) + "px";
+    if (has("n") || has("s") || d.media) out[d.text && !d.media ? "min-height" : "height"] = round1(h) + "px";
+    // the edges not dragged stay where they were (whatever centres or aligns the element): measured, then offset
+    out.translate = add(d.base.x, 0) + " " + add(d.base.y, 0);
+    apply(d.el, out);
+    var r = d.el.getBoundingClientRect();
+    var fx = has("w") ? d.r0.right - r.right : d.r0.left - r.left;
+    var fy = has("n") ? d.r0.bottom - r.bottom : d.r0.top - r.top;
+    out.translate = add(d.base.x, fx / d.k.x) + " " + add(d.base.y, fy / d.k.y);
+    if (out.translate === add(d.base.x, 0) + " " + add(d.base.y, 0) && !d.shifted) {
+      delete out.translate;
+      d.el.style.removeProperty("translate");
+    }
+    apply(d.el, out);
+    d.out = out;
+  }
+  function endDrag(ev) {
+    var d = dragging;
+    dragging = null;
+    try { ev.target.releasePointerCapture(ev.pointerId); } catch (e) { /* (already let go) */ }
+    pressDone();
+    var r = d.el.getBoundingClientRect();
+    var same = ["left", "top", "width", "height"].every(function (e) { return Math.abs(r[e] - d.r0[e]) < 0.5; });
+    if (d.moved && d.out && !same) sendBox(d.el, d.out, d.style);
+    else if (d.moved) {
+      // nothing changed on screen (a text box made lower than its words): nothing is written
+      if (d.style == null) d.el.removeAttribute("style");
+      else d.el.setAttribute("style", d.style);
+    }
+    uiKick();
+  }
+  function sendBox(el, out, style) {
+    sent = { el: el, style: style };
+    whenIdle(function () { say("box", { el: describe(el), style: out }); });
+  }
+  function flushNudge() {
+    if (!nudge) return;
+    clearTimeout(nudge.timer);
+    var n = nudge;
+    nudge = null;
+    sendBox(n.el, { translate: n.el.style.getPropertyValue("translate") }, n.style);
+    tellDirty();
+  }
+  function nudgeBy(dx, dy) {
+    var el = selected;
+    if (!nudge || nudge.el !== el) {
+      flushNudge();
+      nudge = { el: el, base: shiftOf(el), dx: 0, dy: 0, style: el.getAttribute("style") };
+    }
+    nudge.dx += dx;
+    nudge.dy += dy;
+    el.style.setProperty("translate", add(nudge.base.x, nudge.dx) + " " + add(nudge.base.y, nudge.dy));
+    clearTimeout(nudge.timer);
+    nudge.timer = setTimeout(flushNudge, 700); // (one version for a run of presses)
+    tellDirty();
+    uiKick();
+  }
+  function uiEvent(ev) {
+    ev.stopPropagation(); // the page's own handlers never see it (a deck turning the slide on a click)
+    var name = ev.target && ev.target.getAttribute ? ev.target.getAttribute("data-part") : null;
+    if (ev.type === "contextmenu") {
+      ev.preventDefault();
+      var x = ev.clientX, y = ev.clientY;
+      if (selected) whenIdle(function () { say("menu", { x: x, y: y }); });
+    } else if (ev.type === "dblclick") {
+      ev.preventDefault();
+      if (selected && tagOf(selected) === "IMG") whenIdle(function () { say("props", {}); });
+    } else if (ev.type === "pointerdown") {
+      ev.preventDefault();
+      if (ev.button === 0 && name && !dragging) startDrag(ev, name);
+    } else if (ev.type === "pointermove") {
+      if (dragging) moveDrag(ev);
+    } else if (ev.type === "pointerup" || ev.type === "pointercancel") {
+      if (dragging) endDrag(ev);
+    } else if (ev.type === "mousedown") ev.preventDefault();
   }
 
   // ── what the browser saw ───────────────────────────────────────────
@@ -1124,6 +1586,8 @@
   ["click", "keyup", "hashchange", "transitionend", "animationend"].forEach(function (type) { addEventListener(type, report, true); });
   if (window.MutationObserver && (S.units || []).length) {
     new MutationObserver(report).observe(document.body || root, { attributes: true, subtree: true, attributeFilter: ["class", "style", "hidden"] });
+    new MutationObserver(watchUnit).observe(document.body || root, { attributes: true, subtree: true, attributeFilter: ["class", "style", "hidden"] });
+    ["keyup", "click", "transitionend", "animationend"].forEach(function (type) { addEventListener(type, watchUnit, true); });
   }
 
   // ── the page talks to us ───────────────────────────────────────────
@@ -1135,11 +1599,14 @@
       root.classList.toggle("hpe-edit", editMode);
       if (!editMode) {
         if (editing) closeText(true);
+        flushNudge();
         select(null, true);
       }
+      uiKick();
     } else if (m.kind === "flush") {
       // the page is about to download, send, switch tab, act on an element...: save what is typed, then say so
       if (editing) closeText(true);
+      flushNudge();
       whenIdle(function () { say("flushed", {}); });
     } else if (m.kind === "focus") {
       // the page hands over the typing: take the focus, and type what was typed on the page meanwhile
@@ -1183,6 +1650,22 @@
         restore();
         [150, 400].forEach(function (ms) { setTimeout(restore, ms); });
       }
+      if (m.unit && m.unit !== currentUnit()) {
+        // (or turned the slide there): the same one here
+        S.unit = m.unit;
+        S.shown = m.shown || 0;
+        jumpBack(watchUnit);
+      }
+    } else if (m.kind === "slide") {
+      turnSlide(m.dir > 0 ? 1 : -1); // the page's 이전 장 / 다음 장
+    } else if (m.kind === "unbox") {
+      // a move or a new size the server refused: the element as it was
+      if (sent && sent.el.isConnected) {
+        if (sent.style == null) sent.el.removeAttribute("style");
+        else sent.el.setAttribute("style", sent.style);
+      }
+      sent = null;
+      uiKick();
     } else if (m.kind === "ping") {
       // the page is about to put a newer preview in this one's place: answered after any press already on its way here
       say("pong", { seq: m.seq });
@@ -1245,13 +1728,18 @@
       return;
     }
     isReady = true;
-    restore();
-    requestAnimationFrame(restore);
-    [150, 400, 800, 1300, 2000].forEach(function (ms) { setTimeout(restore, ms); });
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { requestAnimationFrame(restore); });
-    say("ready", { fonts: S.fonts || [], dirty: lastDirty, hold: lastHold, open: !!editing });
-    setTimeout(report, 900);
-    setTimeout(report, 2500);
+    // the slide shown before the redraw first (out of sight: this preview is shown when it is ready)
+    jumpBack(function () {
+      restore();
+      requestAnimationFrame(restore);
+      [150, 400, 800, 1300, 2000].forEach(function (ms) { setTimeout(restore, ms); });
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { requestAnimationFrame(restore); });
+      say("ready", { fonts: S.fonts || [], dirty: lastDirty, hold: lastHold, open: !!editing });
+      lastUnit = -1;
+      watchUnit();
+      setTimeout(report, 900);
+      setTimeout(report, 2500);
+    });
   }
   if (document.readyState === "complete") ready();
   else {
