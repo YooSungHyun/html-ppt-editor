@@ -1226,6 +1226,20 @@
     })();
   }
 
+  // In 미리보기 a deck (a document with slides) is turned with the editor's arrows, not by a click anywhere: a click
+  // (or a right-click) on a spot that is not a link, a button, a form control or an element with a handler written
+  // on it does not reach the page's own handlers on the window (a deck's "a click anywhere = next slide"). In 편집
+  // the page's handlers never see a click (above).
+  var ACTIVE = "a[href],button,input,select,textarea,label,summary,details,video,audio,[onclick],[role=button],[tabindex]";
+  ["click", "contextmenu"].forEach(function (type) {
+    document.addEventListener(type, function (ev) {
+      if (editMode || (S.units || []).length < 2) return;
+      var t = ev.target;
+      if (t && t.nodeType === 1 && t.closest(ACTIVE)) return;
+      ev.stopPropagation(); // (bubbling, after the element's own handlers: only the window's are left out)
+    });
+  });
+
   // ── moving and sizing the picked element, as in PowerPoint ─────────
   // A frame of handles around the picked element, in this preview only (not part of the document). Its edges move
   // the element, its eight handles size it; a picture, or a box with nothing in it, moves by its body as well. The

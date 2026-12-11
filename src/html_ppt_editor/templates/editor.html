@@ -65,6 +65,8 @@
     <p class="notice warn" data-overflow hidden></p>
     <div class="frames" data-frames>
       <p class="frames-wait" data-frames-wait>미리보기를 불러오는 중…</p>
+      <button type="button" class="turn turn-prev" data-turn="-1" aria-label="이전 장" title="이전 장" hidden>‹</button>
+      <button type="button" class="turn turn-next" data-turn="1" aria-label="다음 장" title="다음 장" hidden>›</button>
       <iframe class="frame" title="문서: {{ s.name }}" sandbox="allow-scripts allow-popups allow-modals" src="{{ s.frame }}?v={{ s.v }}&amp;mode=edit" data-frame inert></iframe>
     </div>
     <nav class="path" data-path aria-label="고른 요소의 위치" hidden></nav>

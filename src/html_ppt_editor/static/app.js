@@ -918,7 +918,18 @@
     $("[data-slide-at]").textContent = n ? n + " / " + of : "– / " + of;
     slidesBar.querySelector('[data-slide="-1"]').disabled = !n || n <= 1;
     slidesBar.querySelector('[data-slide="1"]').disabled = !n || n >= of;
+    document.querySelectorAll("[data-turn]").forEach(function (b) {
+      b.hidden = of < 2;
+      b.disabled = +b.getAttribute("data-turn") < 0 ? !n || n <= 1 : !n || n >= of;
+    });
   }
+  // the arrows over the preview: the way a deck is turned here (a click on the slide itself does not turn it)
+  document.querySelectorAll("[data-turn]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      hideMenu();
+      toFrame({ kind: "slide", dir: +b.getAttribute("data-turn") });
+    });
+  });
   slidesBar.querySelectorAll("[data-slide]").forEach(function (b) {
     b.addEventListener("click", function () {
       hideMenu();

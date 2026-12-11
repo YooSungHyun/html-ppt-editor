@@ -128,6 +128,11 @@ body.editor { height: 100vh; display: flex; flex-direction: column; overflow: hi
 .source-text::selection { background: var(--blue-tint); }
 .frames { flex: 1; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; user-select: none; } /* (a double-click while loading selects nothing) */
 .frames > * { grid-area: 1 / 1; }
+/* the arrows that turn a deck's slides, over the preview's edges (a click on the slide itself does not turn it) */
+.turn { align-self: center; justify-self: start; position: relative; z-index: 3; width: 40px; height: 64px; margin: 0 8px; padding: 0; border: 0; border-radius: 8px; background: rgba(16, 24, 32, .45); color: #fff; font-size: 34px; line-height: 1; justify-content: center; align-items: center; cursor: pointer; opacity: .8; }
+.turn-next { justify-self: end; }
+.turn:hover:not(:disabled) { opacity: 1; background: rgba(16, 24, 32, .7); border-color: transparent; }
+.turn:disabled { opacity: .2; cursor: default; }
 .frames-wait { margin: 0; display: flex; align-items: center; justify-content: center; border: 1px solid var(--rule); border-radius: 4px; background: #fff; color: var(--graphite); font-size: 14px; }
 .frame { width: 100%; height: 100%; min-height: 0; border: 1px solid var(--rule); border-radius: 4px; background: #fff; box-shadow: 0 1px 0 rgba(31,35,40,.04); }
 /* a preview still loading (the first one, or the next version's over the one shown): out of sight and out of reach */

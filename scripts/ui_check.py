@@ -886,9 +886,18 @@ def main() -> int:
             doc_n, frame = upload(SLIDES_FILE)
             frame.locator("#s6 p").click()
             expect(frame.locator(".hpe-editing")).to_be_visible()
+            try:  # (the panel is told by a message after the text opens: wait for it rather than read at once)
+                expect(page.locator("[data-picked-tag]")).to_have_text("<p>", timeout=5000)
+            except AssertionError:
+                pass
+            n1_tag = page.locator("[data-picked-tag]").inner_text()
+            n1_open = view().evaluate(
+                "() => { const e = document.querySelector('.hpe-editing'); return e ? e.tagName + ':' + e.textContent.slice(0, 20) : null; }"
+            )
             check(
                 "S16: one click opens the text and picks its block",
-                page.locator("[data-picked-tag]").inner_text() == "<p>",
+                n1_tag == "<p>",
+                f"picked {n1_tag!r}, open {n1_open!r}, slide {page.inner_text('[data-slide-at]')!r}",
             )
             page.keyboard.press("End")
             page.keyboard.type(" 로 보내 주세요")
@@ -2320,6 +2329,39 @@ def main() -> int:
                 f"{z_start} {z_next} {z_part} {z_moved} {z_undo} {z_sized[0][-60:]} {z_sized[1]} {z_nudged[0][-70:]} {z_nudged[1:]}",
             )
             page.screenshot(path=str(out / "PP-moved-sized.png"))
+
+            # the arrows over the preview turn the deck; a click on the slide itself does not, in 편집 nor in 미리보기
+            page.keyboard.press("Escape")  # (nothing picked)
+
+            def bare_click():
+                fb = page.locator("iframe[data-frame]").bounding_box()
+                page.mouse.click(fb["x"] + fb["width"] * 0.6, fb["y"] + fb["height"] * 0.85)
+                page.wait_for_timeout(400)
+                return zst()["slide"]
+
+            def arrow(d):
+                page.click(f'[data-turn="{d}"]')
+                page.wait_for_timeout(500)
+                return zst()["slide"]
+
+            a_seen = page.is_visible('[data-turn="-1"]') and page.is_visible('[data-turn="1"]')
+            s0 = zst()["slide"]
+            a_prev = arrow(-1)
+            a_bare_edit = bare_click()
+            page.click('[data-tab="view"]')
+            page.wait_for_timeout(400)
+            a_bare_view = bare_click()
+            a_next = arrow(1)
+            a_end_off = page.locator('[data-turn="1"]').is_disabled() if a_next == 3 else None
+            page.click('[data-tab="edit"]')
+            page.wait_for_timeout(300)
+            check(
+                "arrows over the preview turn a deck one slide at a time (off at the end); a click on the slide does "
+                "not turn it, in 편집 nor in 미리보기",
+                a_seen and s0 == 3 and a_prev == 2 and a_bare_edit == 2 and a_bare_view == 2 and a_next == 3 and a_end_off,
+                f"seen={a_seen} start={s0} prev={a_prev} bare(edit)={a_bare_edit} bare(view)={a_bare_view} next={a_next} end-off={a_end_off}",
+            )
+            page.screenshot(path=str(out / "PP-arrows.png"))
 
             # two formats in a row on the same words (back on the slides document)
             page.goto(base + f"/docs/{doc_w}")
