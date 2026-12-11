@@ -271,6 +271,7 @@
   var outgoing = null; // the preview just replaced, {win, v, until}: its last clicks are still taken, for a few seconds
   var frameShown = false; // the first preview has been shown (until then, a newer version simply loads in it instead)
   var scrolledMeanwhile = null; // where the person scrolled the old preview while the new one was loading
+  var lastWhere = null; // the last place the preview told (kept after it is saved: a slide asked for starts from it)
   var readyLater = null; // the new preview is ready, but the person is typing in the old one: it waits for them
   var pickSeqAtDraw = 0; // the clicks counted when this drawing began: a press since then is not undone by a carry-over
   var swapping = null; // the new preview is ready and the old one has been asked (ping) whether a press is on its way
@@ -551,6 +552,11 @@
       openProps();
     } else if (m.kind === "unit") {
       showUnit(+m.n || 0, +m.of || 0);
+    } else if (m.kind === "goto") {
+      // a deck that cannot be turned back: the preview is drawn again and walked on to the slide asked for
+      if (hold || typeAhead || !(+m.n > 0)) return;
+      view = Object.assign({ scroll: {}, storage: null }, lastWhere || {}, { unit: +m.n, shown: 0 });
+      redraw(true);
     } else if (m.kind === "box") {
       saveBox(m);
     } else if (m.kind === "key") {
@@ -563,6 +569,7 @@
       post("/report", { v: m.v, errors: (m.errors || []).slice(0, 20), failed: (m.failed || []).slice(0, 20), overflow: over, unmeasured: unseen }).catch(function () {});
     } else if (m.kind === "where") {
       view = { scroll: m.scroll || {}, storage: m.storage || null, unit: +m.unit || 0, shown: +m.shown || 0 };
+      lastWhere = view;
       if (incoming) scrolledMeanwhile = view;
       clearTimeout(viewTimer);
       viewTimer = setTimeout(saveView, 1500);

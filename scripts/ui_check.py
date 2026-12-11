@@ -2372,11 +2372,12 @@ def main() -> int:
                 return (
                     '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>누르면 넘김</title><style>\n'
                     "html,body{margin:0;height:100%;font:24px sans-serif}.slide{position:absolute;inset:0;padding:60px;display:none}"
-                    ".slide.on{display:block}.go{cursor:pointer;padding:8px;background:#eee;display:inline-block}\n"
+                    ".slide.on{display:block}.go{cursor:pointer;padding:8px;background:#eee;display:inline-block}"
+                    ".wide{position:absolute;left:50%;top:35%;width:45%;height:35%;background:#dde}\n"
                     f"</style></head>{body}\n"
                     '<section class="slide on"><h1>첫 장</h1><button id="cb" onclick="this.textContent = +this.textContent + 1; event.stopPropagation()">0</button>'
-                    ' <span class="go" id="cg">0</span></section>\n'
-                    '<section class="slide"><h1>둘째 장</h1></section>\n<section class="slide"><h1>셋째 장</h1></section>\n'
+                    ' <span class="go" id="cg">0</span><div class="wide" id="cw"></div></section>\n'
+                    '<section class="slide"><h1>둘째 장</h1><div class="wide"></div></section>\n<section class="slide"><h1>셋째 장</h1></section>\n'
                     "<script>\nconst SL=[...document.querySelectorAll('.slide')];let i=0;\n"
                     "function next(){i=Math.min(SL.length-1,i+1);SL.forEach((s,k)=>s.classList.toggle('on',k===i))}\n"
                     f"{listen}\n"
@@ -2405,12 +2406,24 @@ def main() -> int:
                 own = (frame.locator("#cb").inner_text(), frame.locator("#cg").inner_text(), on_now())
                 page.click('[data-turn="1"]')
                 page.wait_for_timeout(400)
-                heard[how] = (bare, own, on_now())
+                went = on_now()
+                page.click('[data-turn="-1"]')  # such a deck only goes on: drawn again and walked on to slide 1
+                end = time.time() + 8
+                while on_now() != 1 and time.time() < end:
+                    page.wait_for_timeout(200)
+                back = on_now()
                 page.click('[data-tab="edit"]')
+                page.wait_for_timeout(400)
+                frame.locator("#cw").click()  # the wide box under the point the arrow's click goes to: picked
+                page.wait_for_timeout(300)
+                page.click('[data-turn="1"]')
+                page.wait_for_timeout(500)
+                heard[how] = (bare, own, went, back, on_now())
             check(
                 "decks that turn on a click heard by the document or the body's onclick: no turn on a click in 미리보기; "
-                "a button and a pointer element with its own handler work; the arrows turn",
-                heard == {"document": (1, ("1", "1", 1), 2), "body": (1, ("1", "1", 1), 2)},
+                "a button and a pointer element with its own handler work; › turns (also with an element picked "
+                "under its click), ‹ goes back",
+                heard == {"document": (1, ("1", "1", 1), 2, 1, 2), "body": (1, ("1", "1", 1), 2, 1, 2)},
                 str(heard),
             )
 

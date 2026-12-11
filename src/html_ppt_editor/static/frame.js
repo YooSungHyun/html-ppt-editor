@@ -1133,7 +1133,10 @@
     // (a deck that turns only on a click: one of this frame's own, where a person would click — the right side to go
     // on, the left edge to go back — and never on a link, a button or a control)
     var x = dir === "next" ? innerWidth * 0.75 : innerWidth * 0.04, y = innerHeight / 2;
+    var shown = ui && ui.style.display !== "none";
+    if (shown) ui.style.display = "none"; // (the page's element there, not the frame of handles over a picked one)
     var t = document.elementFromPoint(x, y);
+    if (shown) ui.style.display = "block";
     if (!t || t === root || meant(t)) t = document.body || root;
     synthetic = true;
     try {
@@ -1142,23 +1145,31 @@
       synthetic = false;
     }
   }
+  // did the deck move the way asked? (a key or a click that turned it the other way does not count)
+  function wentWay(dir, a, b) {
+    if (b.n !== a.n) return dir === "next" ? b.n > a.n : b.n < a.n;
+    if (b.shown !== a.shown) return dir === "next" ? b.shown > a.shown : b.shown < a.shown;
+    return b.look !== a.look; // (a step that only changes a highlight)
+  }
+  // One press that turns the deck the way asked. Keys first; to go on, a deck that answers no key gets a click of
+  // this frame's own (such a deck turns forward on any click, so a click is never used to go back). then(changed)
   function press(dir, then) {
-    var keys = navKey[dir] ? [navKey[dir]] : NAV[dir].concat(["click"]);
+    var keys = navKey[dir] ? [navKey[dir]] : dir === "next" ? NAV.next.concat(["click"]) : NAV.prev;
     var i = 0;
     (function tryKey() {
       if (i >= keys.length) return then(false);
       var key = keys[i++];
-      var before = JSON.stringify(state());
+      var before = state();
       if (key === "click") sendClick(dir);
       else sendKey(key);
       finishTransitions();
-      if (JSON.stringify(state()) !== before) {
+      if (wentWay(dir, before, state())) {
         navKey[dir] = key;
         return then(true);
       }
       afterPaint(function () {
         // (a page that turns a moment later: a view transition, a timer)
-        if (JSON.stringify(state()) !== before) {
+        if (wentWay(dir, before, state())) {
           navKey[dir] = key;
           then(true);
         } else tryKey();
@@ -1208,6 +1219,12 @@
       press(dir > 0 ? "next" : "prev", function (changed) {
         // (a press inside a slide that shows its parts one at a time: again, until the slide is another)
         if (changed && currentUnit() === from && tries++ < 60) return again();
+        if (!changed && dir < 0) {
+          // a deck that cannot be turned back (it only goes on, by a click): drawn again and walked on to the slide
+          // before, out of sight
+          say("goto", { n: to });
+          return;
+        }
         if (!changed && el) el.scrollIntoView({ block: "start", inline: "start", behavior: "instant" });
         afterPaint(watchUnit);
       });
