@@ -242,15 +242,36 @@ def _key(outer: str) -> str:
     return hashlib.sha1(outer.encode("utf-8")).hexdigest()[:12]
 
 
+def _drawn(nodes: list[Node], i: int) -> bool:
+    """Element i is an <svg> drawn in the page, or a part of one (a shape, a text, a group): not inside a script,
+    style, title … of it, nor inside any other element whose content is not shown as it is written."""
+    n: Node | None = nodes[i]
+    seen_svg = False
+    while n is not None and n.opaque:
+        if n.tag != "svg" and n.tag in OPAQUE:
+            return False
+        seen_svg = seen_svg or n.tag == "svg"
+        n = nodes[n.parent] if n.parent is not None else None
+    return seen_svg
+
+
+def _svg_part(nodes: list[Node], i: int) -> bool:
+    """Element i is inside an <svg> drawn in the page (a shape, a text, a group of them), not the <svg> itself."""
+    parent = nodes[i].parent
+    return parent is not None and nodes[parent].opaque and _drawn(nodes, i)
+
+
 def elements(src: str, nodes: list[Node] | None = None) -> list[Element]:
-    """Elements inside <body> that can be picked: closed (or void), not inside script/svg/... In source order."""
+    """Elements inside <body> that can be picked: closed (or void), not inside script/style/... In source order.
+    A drawing (<svg>) is picked as a whole, and so is each of its parts — a text, a shape, a group — as PowerPoint
+    picks one shape of a drawing."""
     nodes = nodes if nodes is not None else parse(src)
     found = []
     for i, n in enumerate(nodes):
         if n.end is None or n.tag in ("html", "head", "body", "br", "wbr") or not _in_body(nodes, n):
             continue
-        if n.opaque and not (n.tag == "svg" and not (n.parent is not None and nodes[n.parent].opaque)):
-            continue  # the <svg> root itself can be picked, nothing inside it
+        if n.opaque and not _drawn(nodes, i):
+            continue
         found.append(Element(i, n.tag, n.start, n.end, _key(src[n.start : n.end])))
     return found
 
@@ -708,7 +729,9 @@ def document_fonts(src: str) -> list[str]:
 class Written:
     """Where a saved block is now: its element number and fingerprint, its content as written; how the numbers of
     the elements after it moved (elements numbered `shift_from` and later in the version before moved by `shift`); and
-    the elements inside it now, in source order (number, fingerprint, tag): the preview picks them one by one."""
+    the elements inside it now, in source order (number, fingerprint, tag): the preview picks them one by one; and the
+    elements around it, innermost first (number, fingerprint, tag): their source changed with it, so their fingerprints
+    did too."""
 
     k: int
     key: str
@@ -716,10 +739,22 @@ class Written:
     shift_from: int
     shift: int
     inner: tuple[tuple[int, str, str], ...] = ()
+    outer: tuple[tuple[int, str, str], ...] = ()
+
+
+# The texts of a drawing (<svg>) that can be typed into: one with nothing but letters in it.
+SVG_TEXT = {"text", "tspan", "textpath"}
+
+
+def _svg_text(nodes: list[Node], i: int) -> bool:
+    n = nodes[i]
+    return n.tag in SVG_TEXT and not n.children and n.close_start is not None and _svg_part(nodes, i)
 
 
 def _text_block(src: str, nodes: list[Node], e: Element) -> Node:
     node = nodes[e.node]
+    if _svg_text(nodes, e.node):
+        return node
     if node.opaque or node.tag in VOID or node.close_start is None or not _all_inline(nodes, e.node):
         raise DocError("이 요소는 글로 고칠 수 없습니다 — 안에 글 말고 다른 덩어리가 있습니다.")
     return node
@@ -732,8 +767,15 @@ def _written(out: str, start: int, before: list[Element], old_end: int) -> Writt
     inner = out[node.open_end : node.close_start] if node.close_start is not None else ""
     end = after[k].end
     inside = tuple((i, e.key, e.tag) for i, e in enumerate(after) if i > k and e.start < end)
+    around = tuple((i, e.key, e.tag) for i, e in reversed(list(enumerate(after[:k]))) if e.end >= end)
     return Written(
-        k, after[k].key, inner, sum(1 for e in before if e.start < old_end), len(after) - len(before), inside
+        k,
+        after[k].key,
+        inner,
+        sum(1 for e in before if e.start < old_end),
+        len(after) - len(before),
+        inside,
+        around,
     )
 
 
@@ -751,6 +793,8 @@ def patch_block(
     cleaned = clean_fragment(new, old, set(document_fonts(src)))
     if _canon(cleaned) == _canon(old):
         cleaned = old
+    if _svg_text(nodes, e.node) and (align is not None or tag or "<" in cleaned):
+        raise DocError("그림(svg) 속 글에는 글자만 씁니다 — 꾸밈·정렬·문단 형식은 쓸 수 없습니다.")
     start_tag = src[node.start : node.open_end]
     end_tag = src[node.close_start : node.end]  # type: ignore[index]
     if align is not None:
@@ -834,6 +878,20 @@ def join_blocks(src: str, k: int, key: str, merged: str) -> tuple[str, Written]:
 
 # ── properties of a picked element (Namo's 속성 dialog): only its start (and end) tag changes ──
 _LENGTH = re.compile(r"0|-?\d{1,4}(?:\.\d{1,3})?(?:em|rem|px|%)")
+# the parts of a drawing that are painted (their colours: fill, stroke). Not a group: what is in it has colours of
+# its own, which a colour given to the group does not change.
+SVG_PAINTED = {
+    "text",
+    "tspan",
+    "textpath",
+    "rect",
+    "circle",
+    "ellipse",
+    "path",
+    "line",
+    "polyline",
+    "polygon",
+}
 # a place moved to by dragging (PowerPoint-like): an offset from where the element lies, in px, or added to an offset
 # the document's own CSS already gives it (calc(50% + 12px))
 _SHIFT = r"(?:-?\d{1,5}(?:\.\d{1,2})?px|calc\(-?\d{1,5}(?:\.\d{1,3})?(?:%|px|em|rem) [+-] \d{1,5}(?:\.\d{1,2})?px\))"
@@ -849,6 +907,8 @@ PROPS: dict[str, tuple[re.Pattern, set[str] | None, str]] = {
     "height": (re.compile(_LENGTH.pattern + "|auto"), None, "높이"),
     "min-height": (re.compile(_LENGTH.pattern + "|auto"), None, "최소 높이"),
     "translate": (re.compile(rf"none|{_SHIFT}(?: {_SHIFT})?"), None, "위치"),
+    "fill": (_COLOR, SVG_PAINTED, "채움색"),
+    "stroke": (_COLOR, SVG_PAINTED, "선 색"),
     "vertical-align": (re.compile(r"top|middle|bottom"), {"td", "th"}, "세로 정렬"),
 }
 LIST_TAGS = {"ul", "ol"}
@@ -880,10 +940,11 @@ def set_props(
         if tags is not None and e.tag not in tags:
             raise DocError(f"<{e.tag}> 에는 {name}을(를) 쓸 수 없습니다.")
         if value is not None:
-            value = value.strip().lower() if prop != "color" and prop != "background-color" else value.strip()
+            colour = prop in ("color", "background-color", "fill", "stroke")
+            value = value.strip() if colour else value.strip().lower()
             if not pattern.fullmatch(value):
                 raise DocError(f"{name} 값이 올바르지 않습니다: {value[:40]}")
-            if prop in ("color", "background-color"):
+            if colour:
                 value = _rgb_hex(value)
         changes[prop] = value
         said.append(f"{name} {value if value is not None else '없앰'}")
@@ -1493,6 +1554,11 @@ def set_image_src(src: str, k: int, key: str, new_src: str) -> tuple[str, str]:
     return src[: e.start] + new_tag + src[nodes[e.node].open_end :], did
 
 
+def _not_in_drawing(nodes: list[Node], e: Element) -> None:
+    if _svg_part(nodes, e.node):
+        raise DocError("그림(svg) 안에는 넣을 수 없습니다 — 경로 막대에서 svg 를 고른 뒤 넣으세요.")
+
+
 # ── putting in a new picture ─────────────────────────────────────────
 _INSIDE = {
     "li",
@@ -1515,6 +1581,7 @@ def insert_image_after(
         raise DocError("그림 주소가 올바르지 않습니다.")
     tag = f'<img src="{address}" alt="{html.escape(alt, quote=True)}" style="max-width:100%">'
     nodes = parse(src)
+    _not_in_drawing(nodes, e)
     node = nodes[e.node]
     if e.tag in _INSIDE and node.close_start is not None and node.close_start < node.end:  # type: ignore[operator]
         at = node.close_start
@@ -1568,6 +1635,7 @@ def insert_after(
     block = snippet(what, rows, cols)
     e = locate_element(src, k, key)
     nodes = parse(src)
+    _not_in_drawing(nodes, e)
     i = e.node
     while (
         nodes[i].tag in INLINE

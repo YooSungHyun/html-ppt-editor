@@ -1107,6 +1107,7 @@
     $("[data-picked-tag]").textContent = "<" + el.tag + ">";
     $("[data-picked-text]").textContent = el.text || "";
     box.querySelector('[data-op="image"]').hidden = !el.img;
+    box.querySelector("[data-insert]").hidden = !!el.svg; // (nothing is put inside a drawing: pick the svg itself)
   }
   document.querySelectorAll("[data-op]").forEach(function (b) {
     b.addEventListener("click", function () {
@@ -1203,6 +1204,7 @@
   var propsBox = $("[data-props]");
   var propsWas = null;
   function kindOf(el) {
+    if (el.svg) return "svg"; // a part of a drawing: its colours
     if (el.tag === "img") return "img";
     if (el.tag === "a") return "a";
     if (el.tag === "ul" || el.tag === "ol") return "list";
@@ -1230,7 +1232,7 @@
     var p = picked.props || {};
     propsBox.querySelectorAll(".prop").forEach(function (row) {
       var f = row.getAttribute("data-for");
-      row.hidden = !(f === kind || (f === "any" && kind !== "img"));
+      row.hidden = !(f === kind || (f === "any" && kind !== "img" && kind !== "svg"));
     });
     propsBox.querySelectorAll("[data-p]").forEach(function (f) {
       var name = f.getAttribute("data-p");
@@ -1239,6 +1241,7 @@
       if (none) {
         none.checked = !value;
         if (value) f.value = value;
+        else if (/^#[0-9a-f]{6}$/i.test(p[name + "-now"] || "")) f.value = p[name + "-now"]; // (the colour it has now)
       } else if (f.tagName === "SELECT") {
         if (value && !Array.prototype.some.call(f.options, function (o) { return o.value === value; })) {
           var o = document.createElement("option");

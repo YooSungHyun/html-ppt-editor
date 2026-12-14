@@ -289,6 +289,7 @@ def create_app(
             "shift_from": w.shift_from,
             "shift": w.shift,
             "inner": [{"k": k, "key": key, "tag": tag} for k, key, tag in w.inner],
+            "outer": [{"k": k, "key": key, "tag": tag} for k, key, tag in w.outer],
         }
 
     ALIGN_SAID = {"left": "왼쪽", "center": "가운데", "right": "오른쪽", "justify": "양쪽", "": "기본"}

@@ -115,10 +115,13 @@ def _elem(src, tag, text):
     raise AssertionError(f"no <{tag}> with {text!r}")
 
 
-def test_element_list_skips_script_style_and_svg_insides():
-    src = "<body><div>a<svg><g><text>t</text></g></svg></div><script>x</script><style>p{}</style></body>"
+def test_element_list_skips_script_and_style_but_takes_a_drawings_parts():
+    src = (
+        "<body><div>a<svg><g><text>t</text><rect/></g><style>g{}</style><title>x</title></svg></div>"
+        "<script>x</script><style>p{}</style><canvas><b>c</b></canvas></body>"
+    )
     tags = [e.tag for e in htmldoc.elements(src)]
-    assert tags == ["div", "svg"]
+    assert tags == ["div", "svg", "g", "text", "rect"]  # (a canvas is not picked, as before)
 
 
 def test_element_delete_removes_its_whole_line():
@@ -996,3 +999,57 @@ def test_a_saved_block_lists_the_elements_inside_it():
     assert [i for i, _, _ in w.inner] == [k + 1, k + 2, k + 3]
     assert all(after[i].key == key for i, key, _ in w.inner)
     assert after[k + 4].tag == "p"  # (the element after the block is not inside it)
+
+
+def test_a_saved_block_lists_the_elements_around_it_with_their_new_fingerprints():
+    src = '<body>\n<section id="s"><div class="card"><p>글</p></div></section>\n<p>끝</p>\n</body>'
+    k, e = _el(src, "p", "글")
+    out, w = htmldoc.patch_block(src, k, e.key, "글자")
+    after = htmldoc.elements(out)
+    assert [t for _, _, t in w.outer] == ["div", "section"]  # innermost first
+    assert all(after[i].key == key for i, key, _ in w.outer)
+    assert all(htmldoc.elements(src)[i].key != key for i, key, _ in w.outer)  # (they changed with it)
+
+
+DRAWING = (
+    '<body>\n<div class="viz"><svg viewBox="0 0 1600 540" class="sv">\n'
+    '  <text x="80" y="42" fill="#eef0f3">누적 CSM 적립액</text>\n'
+    '  <g class="f"><rect x="430" y="46" width="180" height="50"/><text x="520" y="79">감독<tspan>규제</tspan></text></g>\n'
+    "  <style>.f{opacity:1}</style>\n"
+    "</svg></div>\n<p>끝</p>\n</body>"
+)
+
+
+def test_a_drawings_parts_are_picked_and_its_text_is_typed_letters_only():
+    tags = [e.tag for e in htmldoc.elements(DRAWING)]
+    assert tags == ["div", "svg", "text", "g", "rect", "text", "tspan", "p"]  # (not its style)
+    k, e = _el(DRAWING, "text", "누적")
+    out, w = htmldoc.patch_block(DRAWING, k, e.key, "누적 CSM 잔액 &amp; 합계")
+    assert out == DRAWING.replace(">누적 CSM 적립액<", ">누적 CSM 잔액 &amp; 합계<")
+    assert [t for _, _, t in w.outer] == ["svg", "div"]
+    for bad in ("<b>굵게</b>", "a<br>b"):
+        with pytest.raises(htmldoc.DocError):
+            htmldoc.patch_block(DRAWING, k, e.key, bad)
+    with pytest.raises(htmldoc.DocError):
+        htmldoc.patch_block(DRAWING, k, e.key, "x", align="center")
+    k2, e2 = _el(DRAWING, "text", "감독")  # (a text with a tspan in it: not typed as a whole)
+    with pytest.raises(htmldoc.DocError):
+        htmldoc.patch_block(DRAWING, k2, e2.key, "감독규제")
+    k3, e3 = _el(DRAWING, "tspan", "규제")
+    out3, _ = htmldoc.patch_block(DRAWING, k3, e3.key, "규정")
+    assert out3 == DRAWING.replace("<tspan>규제</tspan>", "<tspan>규정</tspan>")
+
+
+def test_a_drawings_part_is_moved_and_coloured_and_nothing_is_put_into_it():
+    k, e = _el(DRAWING, "rect", "")
+    out, did, sel = htmldoc.set_props(DRAWING, k, e.key, {"translate": "12px -4px", "fill": "#FF782C"})
+    assert out == DRAWING.replace('height="50"/>', 'height="50" style="translate: 12px -4px; fill: #FF782C"/>')
+    assert sel == k
+    kg, eg = _el(DRAWING, "g", "감독")
+    with pytest.raises(htmldoc.DocError):  # (a group's colour would not reach the parts that have their own)
+        htmldoc.set_props(DRAWING, kg, eg.key, {"fill": "#ff0000"})
+    with pytest.raises(htmldoc.DocError):
+        htmldoc.insert_after(DRAWING, k, e.key, "p")
+    ks, es = _el(DRAWING, "svg", "누적")
+    out2, _, _ = htmldoc.insert_after(DRAWING, ks, es.key, "p")  # after the drawing itself: as before
+    assert "</svg><p>" in out2.replace("\n", "")

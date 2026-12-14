@@ -47,10 +47,11 @@
     ".hpe-editing,.hpe-editing *{pointer-events:auto!important;-webkit-user-select:text!important;user-select:text!important}" +
     // in hand-editing mode the texts and pictures take the pointer even where the page turned it off (a presenting
     // deck's slides are pointer-events:none so that a click anywhere turns the slide): they show the text cursor and
-    // the outline, and a click lands on them. Boxes and decorations keep the page's setting, so a decoration laid over
-    // a text does not catch the clicks meant for it. (The preview tab leaves the page as it is.)
+    // the outline, and a click lands on them — and so do the parts of a drawing, where they are painted. Boxes and
+    // decorations keep the page's setting, so a decoration laid over a text does not catch the clicks meant for it.
+    // (The preview tab leaves the page as it is.)
     "html.hpe-edit [data-hpe-t],html.hpe-edit [data-hpe-t] *,html.hpe-edit [data-hpe-y],html.hpe-edit [data-hpe-y] *," +
-    "html.hpe-edit img[data-hpe-e]{pointer-events:auto!important}" +
+    "html.hpe-edit img[data-hpe-e],html.hpe-edit svg [data-hpe-e]{pointer-events:auto!important}" +
     "html.hpe-hit *{pointer-events:auto!important}" +
     // (while the caret is put at the pointer: only the open text is hit, not a text of a slide faded out above it)
     "html.hpe-caret.hpe-edit *{pointer-events:none!important}" +
@@ -83,6 +84,12 @@
     }
     return block;
   }
+  // ── the parts of a drawing ──
+  // A drawing (<svg>) is picked part by part — a text, a shape, a group — and as a whole where none of its parts is
+  // (or from the path bar). Its parts are moved by dragging them; a text in it has no caret of its own, so it is typed
+  // in a box laid over it (a double click, or Enter).
+  function drawn(el) { return !!(el && el.ownerSVGElement); }
+  function svgText(el) { return drawn(el) && /^(text|tspan|textPath)$/.test(el.tagName) && !el.children.length; }
   function pieces(el) {
     // the elements inside a block as the source numbers them (in order; a line break is not numbered)
     return Array.prototype.filter.call(el.getElementsByTagName("*"), function (d) { return d.tagName !== "BR" && d.tagName !== "WBR"; });
@@ -128,7 +135,8 @@
   function under(ev) {
     var t = ev.target;
     if (!t || t.nodeType !== 1 || ev.clientX == null || !document.elementsFromPoint) return t;
-    var hidden = !!textBlock(t) && !seen(t); // a text that cannot be seen took the click: as if nothing had
+    // a text (or a drawing's part) that cannot be seen took the click: as if nothing had
+    var hidden = (!!textBlock(t) || drawn(t)) && !seen(t);
     if (textBlock(t) && !hidden) return t;
     var bare = hidden || t === document.body || t === root;
     root.classList.add("hpe-hit");
@@ -143,7 +151,26 @@
       if (b && overText(b, ev.clientX, ev.clientY)) return el;
       if (bare && !thing && (b || stampOf(el, "data-hpe-e"))) thing = el;
     }
-    return thing || t;
+    var got = thing || t;
+    return got.tagName === "svg" ? lineNear(got, ev.clientX, ev.clientY) || got : got;
+  }
+  function lineNear(svg, x, y) {
+    // a bare spot of a drawing: a line (or a shape's thin edge) a few pixels away is what was meant, as PowerPoint
+    // picks a line clicked just beside it
+    root.classList.add("hpe-hit");
+    try {
+      for (var d = 2; d <= 5; d += 3) {
+        for (var a = 0; a < 8; a++) {
+          var list = document.elementsFromPoint(x + d * Math.cos(a * Math.PI / 4), y + d * Math.sin(a * Math.PI / 4));
+          for (var i = 0; i < list.length && list[i] !== svg; i++) {
+            if (svg.contains(list[i]) && list[i].hasAttribute("data-hpe-e") && seen(list[i])) return list[i];
+          }
+        }
+      }
+    } finally {
+      root.classList.remove("hpe-hit");
+    }
+    return null;
   }
 
   // ── numbers: which element a marker means in the server's version now ──
@@ -213,15 +240,19 @@
       "text-align": st.textAlign || "", color: hex(st.color), "background-color": hex(st.backgroundColor),
       "line-height": st.lineHeight || "", "margin-top": st.marginTop || "", "margin-bottom": st.marginBottom || "",
       width: st.width || "", height: st.height || "", "vertical-align": st.verticalAlign || "",
+      fill: drawn(el) ? hex(st.fill) : "", stroke: drawn(el) ? hex(st.stroke) : "",
+      // (the colours it is drawn in now: shown in the colour fields where it has none of its own)
+      "fill-now": drawn(el) ? hex(getComputedStyle(el).fill) : "", "stroke-now": drawn(el) ? hex(getComputedStyle(el).stroke) : "",
       alt: el.getAttribute("alt") || "", href: el.tagName === "A" ? el.getAttribute("href") || "" : "",
       link: around ? around.getAttribute("href") || "" : "",
     };
     var cell = el.closest ? el.closest("td,th") : null; // in a table cell: the table's rows and columns can be changed
-    return { k: id.k, key: id.key, v: numV, tag: el.tagName.toLowerCase(), text: text.slice(0, 80), img: el.tagName === "IMG", path: path.slice(-8), props: props, cell: !!cell };
+    return { k: id.k, key: id.key, v: numV, tag: el.tagName.toLowerCase(), text: text.slice(0, 80), img: el.tagName === "IMG", svg: drawn(el), path: path.slice(-8), props: props, cell: !!cell };
   }
 
   function select(el, quiet, byPage) {
     if (nudge && nudge.el !== el) flushNudge();
+    if (svgEd && svgEd.el !== el) endSvgText(true);
     if (selected) {
       selected.classList.remove("hpe-sel");
       if (selected.getAttribute("class") === "") selected.removeAttribute("class");
@@ -232,12 +263,25 @@
     around();
     uiKick();
     if (quiet) return;
+    if (el && !byPage && svgText(el)) say("hint", { text: "그림 속 글: 끌어서 옮기고, 두 번 누르거나 Enter 로 고칩니다." });
     // told once the saves before it are answered, so its number is the server's (byPage: the page asked for it)
     whenIdle(function () { if (selected === el) say("select", { el: el ? describe(el) : null, byPage: !!byPage }); });
   }
 
   function around() {
     if (editing) editing.el.classList.toggle("hpe-around", !!(selected && selected !== editing.el && editing.el.contains(selected)));
+  }
+  function adoptAround(el, list, v) {
+    // the elements around a saved block, innermost first: their source holds the block, so their fingerprints changed
+    // with it (a drawing whose text was typed in can be moved right after). Matched by tag, as far as they agree.
+    list = Array.isArray(list) ? list : [];
+    var i = 0;
+    for (var a = el.parentElement; a && a !== document.body && a !== root && i < list.length; a = a.parentElement) {
+      if (!a.hasAttribute("data-hpe-e") && !known.has(a)) continue;
+      if (!list[i] || list[i].tag !== a.tagName.toLowerCase()) break;
+      known.set(a, { k: list[i].k, key: list[i].key, v: v });
+      i++;
+    }
   }
   function adopt(el, list, v) {
     // the elements inside a saved block, numbered as in the version the save made (the server lists them in order):
@@ -284,8 +328,8 @@
     // unsaved = typed and not saved yet, or a save on its way: leaving the page asks first. hold = unsaved, or a
     // typing session is going on: a version made elsewhere waits. A text that is only open (clicked, nothing typed)
     // is neither: a new version is drawn at once (the caret closes), and leaving does not ask.
-    var on = !!(editing && changed(editing)) || busy();
-    var hold = on || !!(editing && session) || !!pendingReopen || pressing || !!nudge || !!dragging;
+    var on = !!(editing && changed(editing)) || busy() || !!(svgEd && svgEd.box.value !== svgEd.was);
+    var hold = on || !!(editing && session) || !!pendingReopen || pressing || !!nudge || !!dragging || !!svgEd;
     if (on !== lastDirty || hold !== lastHold) {
       lastDirty = on;
       lastHold = hold;
@@ -494,6 +538,7 @@
         if (d.block) {
           known.set(el, { k: d.block.k, key: d.block.key, src: d.block.src, v: d.v });
           adopt(el, d.block.inner, d.v);
+          adoptAround(el, d.block.outer, d.v);
         }
       },
     });
@@ -571,6 +616,7 @@
         if (d.head) {
           known.set(X, { k: d.head.k, key: d.head.key, src: d.head.src, v: d.v });
           adopt(X, d.head.inner, d.v);
+          adoptAround(X, d.head.outer, d.v);
         }
         if (d.tail) {
           known.set(Y, { k: d.tail.k, key: d.tail.key, src: d.tail.src, v: d.v });
@@ -631,6 +677,7 @@
         if (d.block) {
           known.set(X, { k: d.block.k, key: d.block.key, src: d.block.src, v: d.v });
           adopt(X, d.block.inner, d.v);
+          adoptAround(X, d.block.outer, d.v);
         }
       },
     });
@@ -840,7 +887,7 @@
   // the document's own elements.
   var hoverBox = null, hoverEl = null;
   function hoverAt(el) {
-    if (!el || el === selected || !editMode || dragging || jumping || !el.isConnected) {
+    if (!el || el === selected || !editMode || dragging || jumping || !el.isConnected || !seen(el)) {
       hoverEl = null;
       if (hoverBox) hoverBox.style.display = "none";
       return;
@@ -989,6 +1036,11 @@
       if (!editMode || (editing && editing.el.contains(ev.target))) return; // in a text: the browser selects a word
       ev.preventDefault();
       ev.stopPropagation();
+      var part = pic ? stampOf(pic, "data-hpe-e") : null;
+      if (part && svgText(part)) {
+        if (part !== selected) select(part);
+        editSvgText(part); // a drawing's text: typed in a box over it
+      }
     },
     true
   );
@@ -1015,6 +1067,19 @@
     "keydown",
     function (ev) {
       if (synthetic) return; // (a key this frame sends to the page to turn a slide)
+      if (svgEd) {
+        if (ev.target !== svgEd.box) return;
+        ev.stopPropagation(); // typing must not drive the page
+        var held = ev.isComposing || ev.keyCode === 229;
+        if (ev.key === "Enter" && !held) {
+          ev.preventDefault();
+          endSvgText(true);
+        } else if (ev.key === "Escape") {
+          ev.preventDefault();
+          endSvgText(false);
+        }
+        return;
+      }
       if (editing) {
         ev.stopPropagation(); // typing must not drive the page (arrow keys changing slides...)
         var composing = ev.isComposing || ev.keyCode === 229;
@@ -1055,6 +1120,12 @@
         ev.preventDefault();
         ev.stopPropagation();
         say("ahead", { text: ev.key });
+        return;
+      }
+      if ((ev.key === "Enter" || ev.key === "F2") && selected && svgText(selected) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        editSvgText(selected);
         return;
       }
       var arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
@@ -1506,9 +1577,12 @@
     nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize",
     n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize",
   };
-  var ui = null, parts = {}, dragging = null, nudge = null, sent = null, uiRaf = 0;
+  var ui = null, parts = {}, dragging = null, nudge = null, sent = null, uiRaf = 0, dragMoved = false;
   function tagOf(el) { return (el.tagName || "").toUpperCase(); }
-  function uiPart(node) { return !!(ui && node && node.nodeType === 1 && (node === ui || ui.contains(node))); }
+  function uiPart(node) {
+    if (!node || node.nodeType !== 1) return false;
+    return !!((ui && (node === ui || ui.contains(node))) || (svgEd && node === svgEd.box));
+  }
   function movable(el) {
     if (!el || el === document.body || el === root || !el.isConnected) return false;
     var k = el.getAttribute("data-hpe-e");
@@ -1563,7 +1637,8 @@
     pos(parts.left, r.left - B, r.top, B, r.height);
     pos(parts.right, r.right, r.top, B, r.height);
     // (moved by its body too: a picture, or an empty box — never a text: a click in it puts the caret there)
-    if (MEDIA[tagOf(el)] || (!el.children.length && !hasText(el) && !el.textContent.trim())) pos(parts.body, r.left, r.top, r.width, r.height);
+    // (a drawing's parts too: a text in it is typed in a box over it, not at a caret)
+    if (MEDIA[tagOf(el)] || drawn(el) || (!el.children.length && !hasText(el) && !el.textContent.trim())) pos(parts.body, r.left, r.top, r.width, r.height);
     else parts.body.style.display = "none";
     // the handles lie just outside the element, so a click inside it (a caret before the first letter) is its own
     var small = r.width < 30 || r.height < 30;
@@ -1572,8 +1647,10 @@
       nw: [r.left - H, r.top - H], n: [cx, r.top - H], ne: [r.right, r.top - H], e: [r.right, cy],
       se: [r.right, r.bottom], s: [cx, r.bottom], sw: [r.left - H, r.bottom], w: [r.left - H, cy],
     };
+    // (of a drawing's parts only its boxes take a size: a text, a line, a shape drawn by a path or a group do not)
+    var sized = !drawn(el) || /^(rect|image|foreignObject|svg)$/.test(el.tagName);
     HANDLES.forEach(function (h) {
-      if (small && h.length === 1) parts[h].style.display = "none";
+      if (!sized || (small && h.length === 1)) parts[h].style.display = "none";
       else pos(parts[h], at[h][0], at[h][1]);
     });
     uiRaf = requestAnimationFrame(uiDraw); // (it follows the element while it is picked: scrolling, a re-fit)
@@ -1611,6 +1688,7 @@
   }
   function startDrag(ev, name) {
     if (!movable(selected)) return;
+    endSvgText(true);
     flushNudge();
     if (editing) closeText(true); // grabbing a text box's frame ends the typing in it (saved first)
     var el = selected; // (closing the text may have put its pieces back: the same piece, picked)
@@ -1679,6 +1757,7 @@
   function endDrag(ev) {
     var d = dragging;
     dragging = null;
+    dragMoved = d.moved;
     try { ev.target.releasePointerCapture(ev.pointerId); } catch (e) { /* (already let go) */ }
     pressDone();
     var r = d.el.getBoundingClientRect();
@@ -1727,6 +1806,10 @@
     } else if (ev.type === "dblclick") {
       ev.preventDefault();
       if (selected && tagOf(selected) === "IMG") whenIdle(function () { say("props", {}); });
+      else if (selected && svgText(selected)) editSvgText(selected);
+    } else if (ev.type === "click") {
+      if (name === "body" && !dragMoved) pickBelow(ev);
+      dragMoved = false;
     } else if (ev.type === "pointerdown") {
       ev.preventDefault();
       if (ev.button === 0 && name && !dragging) startDrag(ev, name);
@@ -1735,6 +1818,82 @@
     } else if (ev.type === "pointerup" || ev.type === "pointercancel") {
       if (dragging) endDrag(ev);
     } else if (ev.type === "mousedown") ev.preventDefault();
+  }
+
+  function pickBelow(ev) {
+    // a click (no drag) on what is picked: what lies there under the frame is picked — a part of a picked drawing (as
+    // PowerPoint's second click goes into a group), or a text drawn over a picked shape
+    ui.style.display = "none";
+    var t = document.elementFromPoint(ev.clientX, ev.clientY);
+    t = t ? under({ target: t, clientX: ev.clientX, clientY: ev.clientY }) : null;
+    ui.style.display = "block";
+    // (not a text — a click on a text opens it, done from outside the frame — nor what holds the picked one: an empty
+    // spot inside a picked group keeps the group)
+    var el = t && t.tagName !== "IMG" && textBlock(t) ? null : t ? stampOf(t, "data-hpe-e") : null;
+    if (el && el !== selected && !el.contains(selected)) select(el);
+  }
+
+  // ── typing in a drawing's text: a box laid over it ─────────────────
+  var svgEd = null; // {el, box, was}
+  function editSvgText(el) {
+    if (!svgText(el) || !ident(el)) {
+      say("hint", { text: "이 글은 여러 조각으로 되어 있습니다 — 조각 하나를 골라 고치세요." });
+      return;
+    }
+    if (svgEd && svgEd.el === el) return;
+    if (editing) closeText(true);
+    flushNudge();
+    endSvgText(true);
+    var r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    var box = document.createElement("input");
+    box.type = "text";
+    box.setAttribute("data-hpe", "");
+    box.setAttribute("aria-label", "그림 속 글");
+    box.value = el.textContent;
+    var size = Math.max(12, Math.min(64, r.height * 0.8)), h = Math.round(size * 1.25 + 10);
+    var w = Math.min(innerWidth - 8, Math.max(r.width + 48, 160));
+    box.style.cssText =
+      "all:initial;position:fixed;z-index:2147483647;box-sizing:border-box;margin:0;padding:0 6px;" +
+      "border:2px solid #2F9BD6;border-radius:3px;background:#fff;color:#1f2328;cursor:text;" +
+      "box-shadow:0 2px 10px rgba(0,0,0,.25)";
+    box.style.fontFamily = cs.fontFamily;
+    box.style.fontWeight = cs.fontWeight;
+    box.style.fontSize = size + "px";
+    box.style.width = w + "px";
+    box.style.height = h + "px";
+    box.style.left = Math.max(4, Math.min(r.left - 8, innerWidth - w - 4)) + "px";
+    box.style.top = Math.max(4, r.top + r.height / 2 - h / 2) + "px";
+    // the page's own handlers never see what is done in it (a deck turning the slide on a click or a key)
+    ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "contextmenu", "keydown", "keyup", "keypress", "wheel"].forEach(
+      function (type) { box.addEventListener(type, function (ev) { ev.stopPropagation(); }); }
+    );
+    box.addEventListener("input", tellDirty);
+    box.addEventListener("blur", function () {
+      // (the focus went elsewhere — another element, the page around the preview: what was typed is written)
+      setTimeout(function () { if (svgEd && svgEd.box === box) endSvgText(true); }, 0);
+    });
+    svgEd = { el: el, box: box, was: el.textContent };
+    root.appendChild(box);
+    box.focus({ preventScroll: true });
+    box.select();
+    say("hint", { text: "그림 속 글: Enter 로 저장, Esc 로 취소" });
+    tellDirty();
+  }
+  function endSvgText(keep) {
+    var e = svgEd;
+    if (!e) return;
+    svgEd = null;
+    var text = e.box.value.replace(/[\r\n]+/g, " ");
+    if (e.box.isConnected) e.box.remove();
+    if (keep && text !== e.was) {
+      if (!text.trim()) say("hint", { text: "빈 글은 쓰지 않았습니다 — 지우려면 오른쪽 클릭 → 삭제." });
+      else if (e.el.isConnected) {
+        e.el.textContent = text;
+        saveBlock(e.el); // (as a block of text: the server writes only the letters between its tags)
+      }
+    }
+    tellDirty();
+    uiKick();
   }
 
   // ── what the browser saw ───────────────────────────────────────────
@@ -1868,6 +2027,7 @@
       root.classList.toggle("hpe-edit", editMode);
       if (!editMode) {
         if (editing) closeText(true);
+        endSvgText(true);
         flushNudge();
         select(null, true);
         hoverAt(null);
@@ -1876,6 +2036,7 @@
     } else if (m.kind === "flush") {
       // the page is about to download, send, switch tab, act on an element...: save what is typed, then say so
       if (editing) closeText(true);
+      endSvgText(true);
       flushNudge();
       whenIdle(function () { say("flushed", {}); });
     } else if (m.kind === "focus") {

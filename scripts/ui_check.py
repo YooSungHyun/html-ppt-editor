@@ -112,6 +112,25 @@ body{margin:0;font:20px sans-serif}.slide{width:900px;height:500px;padding:40px;
 </section>
 </body></html>
 """
+# a chart drawn as an svg on a slide that takes no clicks (as a presenting deck's slides): its texts, shapes and groups
+# are picked one by one
+DRAWING = """<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>그림 덱</title><style>
+body{margin:0;font:20px sans-serif}.slide{width:900px;height:420px;padding:30px;box-sizing:border-box;pointer-events:none}
+.sv{display:block;width:800px;height:270px;background:#0e1b2b}
+</style></head><body>
+<section class="slide">
+<svg viewBox="0 0 1600 540" class="sv" id="chart" role="img" aria-label="차트">
+  <line x1="80" y1="490" x2="1545" y2="490" stroke="#888"/>
+  <text x="80" y="42" fill="#eef0f3" font-size="24" font-weight="700">누적 CSM 적립액</text>
+  <g class="f" id="pill">
+    <rect x="430" y="46" width="180" height="50" rx="25" fill="#0e1b2b" stroke="#eef0f3"/><text x="520" y="79" text-anchor="middle" fill="#eef0f3" font-size="24">감독규제</text>
+  </g>
+  <circle cx="80" cy="380" r="7" fill="#eef0f3"/>
+</svg>
+</section>
+</body></html>
+"""
 SWIPE = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>넘겨보기 덱</title>
 <style>body{margin:0;font-family:sans-serif}.wrap{width:460px}
 #deck{display:flex;gap:10px;overflow-x:auto;scroll-behavior:smooth;scroll-snap-type:x mandatory}
@@ -2731,6 +2750,139 @@ def main() -> int:
                 f"{p_back} {next((ln for ln in got_del.splitlines() if 'id=\"chips\"' in ln), '')}",
             )
             page.screenshot(path=str(out / "P-pieces.png"))
+            page.keyboard.press("Escape")
+
+            # ── D: the parts of a drawing (an svg chart) are picked, moved and typed in one by one ──
+            drawing_file = Path(data) / "drawing.html"
+            drawing_file.write_text(DRAWING, encoding="utf-8")
+            doc_d, frame = upload(drawing_file)
+            title = frame.locator("#chart > text").first
+            title.hover()  # (the slide takes no clicks: the drawing's parts still take the pointer in 편집)
+            page.wait_for_timeout(200)
+            d_hover = view().evaluate(
+                """() => { const h = document.querySelector('hpe-hover'), t = document.querySelector('#chart > text');
+                if (!h || getComputedStyle(h).display === 'none') return null;
+                const a = h.getBoundingClientRect(), b = t.getBoundingClientRect();
+                return [Math.round(a.left - b.left), Math.round(a.top - b.top), Math.round(a.width - b.width), Math.round(a.height - b.height)]; }"""
+            )
+            title.click()
+            page.wait_for_timeout(300)
+            d_pick = picked_now()
+            expect(page.locator("[data-path]")).to_contain_text("svg.sv", timeout=5000)
+            d_path = page.locator("[data-path]").inner_text()
+            check(
+                "D0: in an svg chart the pointer frames one text of it, and a click picks that text (not the whole "
+                "drawing), on a slide that takes no clicks",
+                d_hover == [-2, -2, 4, 4] and d_pick["sel"] == "text.:누적 CSM 적립액" and d_path.rstrip().endswith("text"),
+                f"{d_hover} {d_pick} {d_path!r}",
+            )
+            v_d = server_label(doc_d)
+            tb = title.bounding_box()
+            x0, y0 = tb["x"] + tb["width"] / 2, tb["y"] + tb["height"] / 2
+            page.mouse.move(x0, y0)
+            page.mouse.down()
+            page.mouse.move(x0 + 20, y0 + 10, steps=4)
+            page.mouse.move(x0 + 40, y0 + 20, steps=4)
+            page.mouse.up()
+            got_d = wait_source(doc_d, lambda t: "translate" in t, "D moved")
+            expect(page.locator("iframe[data-frame][data-ready]")).to_have_attribute("data-ready", str(v_d + 1), timeout=15000)
+            page.wait_for_timeout(400)
+            m = re.search(r' style="translate: (-?[\d.]+)px (-?[\d.]+)px"', got_d)
+            d_moved = picked_now()
+            check(
+                "D1: dragging the chart's title moves the title alone: its own translate, in the drawing's units "
+                "(twice the screen's here), nothing else of the file changes, and it stays picked",
+                bool(m)
+                and abs(float(m.group(1)) - 2 * float(m.group(2))) < 2
+                and float(m.group(1)) > 40
+                and got_d.replace(m.group(0), "", 1) == DRAWING
+                and d_moved["sel"] == "text.:누적 CSM 적립액",
+                f"{m.group(0) if m else got_d[:200]} {d_moved}",
+            )
+            tb = title.bounding_box()
+            page.mouse.dblclick(tb["x"] + tb["width"] / 2, tb["y"] + tb["height"] / 2)
+            box = view().locator("input[data-hpe]")
+            expect(box).to_be_visible(timeout=5000)
+            d_box = box.input_value()
+            page.keyboard.press("Control+A")
+            page.keyboard.type("누적 CSM 잔액 & 합계")
+            page.keyboard.press("Enter")
+            got_t = wait_source(doc_d, lambda t: "잔액" in t, "D typed")
+            page.wait_for_timeout(300)
+            check(
+                "D2: a double click on the chart's title opens a box over it with its words; what is typed there and "
+                "Enter write only the letters between the title's tags",
+                d_box == "누적 CSM 적립액"
+                and got_t == got_d.replace(">누적 CSM 적립액<", ">누적 CSM 잔액 &amp; 합계<")
+                and view().locator("input[data-hpe]").count() == 0,
+                f"{d_box!r} {next((ln for ln in got_t.splitlines() if '잔액' in ln), '')}",
+            )
+            # right after typing (not drawn again): a bare spot of the drawing picks the drawing, and it is dragged
+            v_d = server_label(doc_d)
+            cb = frame.locator("#chart").bounding_box()
+            x0, y0 = cb["x"] + cb["width"] - 40, cb["y"] + cb["height"] / 2
+            page.mouse.click(x0, y0)
+            expect(page.locator("[data-picked-tag]")).to_have_text("<svg>", timeout=10000)
+            page.wait_for_timeout(300)
+            page.mouse.move(x0, y0)
+            page.mouse.down()
+            page.mouse.move(x0, y0 + 6, steps=3)
+            page.mouse.move(x0, y0 + 12, steps=3)
+            page.mouse.up()
+            got_svg = wait_source(doc_d, lambda t: 'aria-label="차트" style=' in t, "D svg moved")
+            expect(page.locator("iframe[data-frame][data-ready]")).to_have_attribute("data-ready", str(v_d + 1), timeout=15000)
+            page.wait_for_timeout(400)
+            ms = re.search(r'aria-label="차트"( style="translate: 0px [\d.]+px")>', got_svg)
+            check(
+                "D3: right after a text of the chart was typed in, a bare spot of the chart picks the whole chart, and "
+                "dragging it moves it (its fingerprint followed the typing: no 'the document changed' refusal)",
+                bool(ms) and got_svg == got_t.replace('aria-label="차트">', 'aria-label="차트"' + ms.group(1) + ">"),
+                next((ln for ln in got_svg.splitlines() if "<svg" in ln), ""),
+            )
+            pill_rect = frame.locator("#pill rect")
+            pill_text = frame.locator("#pill text")
+            rb = pill_rect.bounding_box()
+            page.mouse.click(rb["x"] + 12, rb["y"] + rb["height"] / 2)  # the pill's rim, beside its word
+            page.wait_for_timeout(300)
+            d_rect = picked_now()
+            pb = pill_text.bounding_box()
+            page.mouse.click(pb["x"] + pb["width"] / 2, pb["y"] + pb["height"] / 2)  # its word, over the picked rect
+            page.wait_for_timeout(300)
+            d_word = picked_now()
+            page.locator("[data-path] .path-step", has_text="g.f").click()
+            page.wait_for_timeout(400)
+            d_group = picked_now()
+            page.mouse.click(pb["x"] + pb["width"] / 2, pb["y"] + pb["height"] / 2)  # inside the picked group: its part
+            page.wait_for_timeout(300)
+            d_into = picked_now()
+            page.click('[data-op="props"]')
+            page.wait_for_timeout(200)
+            d_props = page.evaluate(
+                "() => [...document.querySelectorAll('[data-props] .prop')].filter(r => !r.hidden).map(r => r.querySelector('label').textContent)"
+            )
+            d_insert = page.locator("[data-insert]").is_visible()
+            page.click("[data-props-close]")
+            check(
+                "D4: in the chart, the pill's rim picks its rect, its word (drawn over the picked rect) picks the word, "
+                "the path bar picks the pill's group, and a click inside the picked group picks the part there; a part "
+                "of a drawing has its colours as properties and nothing to insert into it",
+                d_rect["sel"] == "rect.:" and d_word["sel"] == "text.:감독규제"
+                and "".join(d_group["sel"].split()) == "#pill:감독규제" and d_into["sel"] == "text.:감독규제"
+                and d_props == ["채움색", "선 색"] and d_insert is False,
+                f"{d_rect} {d_word} {d_group} {d_into} {d_props} insert={d_insert}",
+            )
+            v_d = server_label(doc_d)
+            frame.locator("#chart circle").click(button="right")
+            expect(page.locator("[data-menu]")).to_be_visible(timeout=5000)
+            page.click('[data-menu-do="del"]')
+            got_c = wait_source(doc_d, lambda t: "<circle" not in t, "D del")
+            expect(page.locator("iframe[data-frame][data-ready]")).to_have_attribute("data-ready", str(v_d + 1), timeout=15000)
+            check(
+                "D5: right-click → 삭제 on a dot of the chart deletes that dot alone (its line)",
+                got_c == got_svg.replace('  <circle cx="80" cy="380" r="7" fill="#eef0f3"/>\n', "") and "hpe" not in got_c,
+                str(len(got_svg) - len(got_c)),
+            )
+            page.screenshot(path=str(out / "D-drawing.png"))
             page.keyboard.press("Escape")
 
             # ── G (only with --real-deck) ─────────────────────────────
