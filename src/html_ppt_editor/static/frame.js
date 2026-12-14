@@ -38,9 +38,10 @@
   style.textContent =
     "html.hpe-edit [data-hpe-e]{cursor:pointer}" +
     "html.hpe-edit [data-hpe-t],html.hpe-edit [data-hpe-y]{cursor:text}" +
-    "html.hpe-edit [data-hpe-e]:hover{outline:1px dashed #7cc4ea!important;outline-offset:1px}" +
     ".hpe-sel{outline:2px solid #2F9BD6!important;outline-offset:2px}" +
     ".hpe-editing{outline:2px solid #2F9BD6!important;outline-offset:3px;background:rgba(47,155,214,.12)!important;cursor:text!important;min-height:1em}" +
+    // (a piece of it is picked: the text it is typed in is framed lightly around it, as PowerPoint draws a group)
+    ".hpe-editing.hpe-around{outline:1px dashed #2F9BD6!important;background:rgba(47,155,214,.05)!important}" +
     // the open text takes the pointer and a selection even where the page turned them off (a deck's slides that are
     // pointer-events:none, user-select:none), so the caret can be put and words chosen in it
     ".hpe-editing,.hpe-editing *{pointer-events:auto!important;-webkit-user-select:text!important;user-select:text!important}" +
@@ -65,6 +66,41 @@
     // the block of text under the pointer: one of this version's text pieces, or a block made here by Enter
     while (node && node.nodeType !== 1) node = node.parentNode;
     return node && node.closest ? node.closest("[data-hpe-t],[data-hpe-y]") : null;
+  }
+  // ── the smallest piece under the pointer ──
+  // A block of text may hold pieces drawn as boxes of their own — a chip, a numbered circle, a card's title on its own
+  // line, the cells of a row laid out as a grid. A click picks the innermost such piece, as PowerPoint picks one shape
+  // and not the group it is in; the block itself is picked where no piece is (and from the path bar). Formatting inside
+  // a line (bold, a coloured word, a link) is part of the text, not a piece.
+  function ownBox(el) {
+    var d = getComputedStyle(el).display;
+    return d !== "inline" && d !== "contents" && d !== "none";
+  }
+  function pieceAt(node, block) {
+    while (node && node.nodeType !== 1) node = node.parentNode;
+    for (var a = node; a && a !== block && block.contains(a); a = a.parentElement) {
+      if (a.tagName !== "IMG" && (a.hasAttribute("data-hpe-e") || known.has(a)) && ownBox(a) && seen(a)) return a;
+    }
+    return block;
+  }
+  function pieces(el) {
+    // the elements inside a block as the source numbers them (in order; a line break is not numbered)
+    return Array.prototype.filter.call(el.getElementsByTagName("*"), function (d) { return d.tagName !== "BR" && d.tagName !== "WBR"; });
+  }
+  function inner(el) {
+    // a block's content as the document has it: without the preview's marks on the elements inside (their numbers,
+    // the frame of a picked piece)
+    if (!el.querySelector("[data-hpe-e],[data-hpe-t],.hpe-sel")) return el.innerHTML;
+    var c = el.cloneNode(true);
+    Array.prototype.forEach.call(c.querySelectorAll("[data-hpe-e],[data-hpe-t],.hpe-sel"), function (d) {
+      d.removeAttribute("data-hpe-e");
+      d.removeAttribute("data-hpe-t");
+      if (d.classList.contains("hpe-sel")) {
+        d.classList.remove("hpe-sel");
+        if (!d.getAttribute("class")) d.removeAttribute("class");
+      }
+    });
+    return c.innerHTML;
   }
   function seen(el) {
     if (el.checkVisibility) return el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
@@ -138,6 +174,7 @@
     var found = null;
     if (!shifts.length && !known.size) found = document.querySelector('[data-hpe-e="' + k + '"]');
     else {
+      known.forEach(function (v, node) { if (!found && v.k === k && node.isConnected) found = node; });
       var all = document.querySelectorAll("[data-hpe-e],[data-hpe-y]");
       for (var i = 0; i < all.length && !found; i++) {
         var id = ident(all[i]);
@@ -185,13 +222,37 @@
 
   function select(el, quiet, byPage) {
     if (nudge && nudge.el !== el) flushNudge();
-    if (selected) selected.classList.remove("hpe-sel");
+    if (selected) {
+      selected.classList.remove("hpe-sel");
+      if (selected.getAttribute("class") === "") selected.removeAttribute("class");
+    }
     selected = el;
     if (el) el.classList.add("hpe-sel");
+    if (el && el === hoverEl) hoverAt(null);
+    around();
     uiKick();
     if (quiet) return;
     // told once the saves before it are answered, so its number is the server's (byPage: the page asked for it)
     whenIdle(function () { if (selected === el) say("select", { el: el ? describe(el) : null, byPage: !!byPage }); });
+  }
+
+  function around() {
+    if (editing) editing.el.classList.toggle("hpe-around", !!(selected && selected !== editing.el && editing.el.contains(selected)));
+  }
+  function adopt(el, list, v) {
+    // the elements inside a saved block, numbered as in the version the save made (the server lists them in order):
+    // matched with the ones shown here, so each piece can still be picked. If they do not match (the server wrote the
+    // typing otherwise), its pieces are not picked one by one until the preview is drawn again.
+    var all = pieces(el);
+    list = Array.isArray(list) ? list : [];
+    var ok = all.length === list.length && all.every(function (d, i) { return list[i] && list[i].tag === d.tagName.toLowerCase(); });
+    all.forEach(function (d, i) {
+      if (ok) known.set(d, { k: list[i].k, key: list[i].key, v: v });
+      else {
+        known.delete(d);
+        d.removeAttribute("data-hpe-e");
+      }
+    });
   }
 
   // ── saving: one at a time, in order; the page sends each to the server and gives the answer back ──
@@ -326,8 +387,38 @@
     lastRange = range.cloneRange();
   }
   function asSource(el) {
-    // a text piece of this version shows what scripts made of it: put the source as written in its place
-    if (!known.has(el) && !el.hasAttribute("data-hpe-y")) el.innerHTML = FR[+el.getAttribute("data-hpe-t")];
+    // a text piece of this version shows what scripts made of it: put the source as written in its place — its
+    // elements numbered as the preview copy had them (the source's elements in order), so a piece of it can still be
+    // picked while it is typed in
+    if (known.has(el) || el.hasAttribute("data-hpe-y")) return;
+    el.innerHTML = FR[+el.getAttribute("data-hpe-t")];
+    var k0 = el.getAttribute("data-hpe-e");
+    var all = pieces(el);
+    if (k0 == null || !all.every(function (d, i) { return (EL[+k0 + 1 + i] || {}).tag === d.tagName.toLowerCase(); })) return;
+    all.forEach(function (d, i) { d.setAttribute("data-hpe-e", String(+k0 + 1 + i)); });
+  }
+  function refind(block, piece) {
+    // (opening or closing a text puts other elements in its place: the piece picked in it is the one with its number)
+    if (!piece || piece === block || piece.isConnected) return piece;
+    var n = piece.getAttribute("data-hpe-e");
+    return (n ? block.querySelector('[data-hpe-e="' + n + '"]') : null) || block;
+  }
+  function putBack(e) {
+    // the block as it was shown before it was opened (what was typed taken back, or a script's text put back): its
+    // pieces keep their numbers, and a piece picked in it stays picked
+    var el = e.el;
+    var was = selected && selected !== el && el.contains(selected) ? ident(selected) : null;
+    el.innerHTML = e.shown;
+    var all = pieces(el);
+    if (e.ids && e.ids.length === all.length) all.forEach(function (d, i) { if (e.ids[i]) known.set(d, e.ids[i]); });
+    Array.prototype.forEach.call(el.querySelectorAll(".hpe-sel"), function (d) { d.classList.remove("hpe-sel"); });
+    if (!was) return;
+    var again = all.filter(function (d) { var id = ident(d); return id && id.k === was.k; })[0];
+    if (again) {
+      selected = again;
+      again.classList.add("hpe-sel");
+      uiKick();
+    } else select(el);
   }
   function typeIn(text) {
     // what was typed on the page's box, typed here: a new line is Enter (a new paragraph, or a line break in a cell)
@@ -369,10 +460,12 @@
     var n = el.getAttribute("data-hpe-t");
     if (!kn && !made && !(n != null && +n in FR)) return false;
     var shown = el.innerHTML;
+    var ids = pieces(el).map(function (d) { return known.get(d) || null; });
     if (!asIs) asSource(el);
     if (blank(el)) el.innerHTML = "<br>"; // an empty block needs a line for the caret (not written: see clean_fragment)
-    editing = { el: el, base: el.innerHTML, shown: shown, align: undefined, tag: null };
+    editing = { el: el, base: inner(el), shown: shown, ids: ids, align: undefined, tag: null };
     el.classList.add("hpe-editing");
+    around();
     el.contentEditable = "true";
     if (!noFocus) el.focus({ preventScroll: true });
     caretAt(x, y, where);
@@ -382,7 +475,7 @@
     return true;
   }
   function changed(e) {
-    return e.el.innerHTML !== e.base || e.align !== undefined || !!e.tag;
+    return inner(e.el) !== e.base || e.align !== undefined || !!e.tag;
   }
   function saveBlock(el, align, tag) {
     save({
@@ -391,14 +484,17 @@
       body: function () {
         var id = ident(el);
         if (!id) return null;
-        var b = { k: id.k, key: id.key, new: el.innerHTML };
+        var b = { k: id.k, key: id.key, new: inner(el) };
         if (align !== undefined) b.align = align;
         if (tag) b.tag = tag;
         return b;
       },
       done: function (d) {
         renumber(d.block);
-        if (d.block) known.set(el, { k: d.block.k, key: d.block.key, src: d.block.src, v: d.v });
+        if (d.block) {
+          known.set(el, { k: d.block.k, key: d.block.key, src: d.block.src, v: d.v });
+          adopt(el, d.block.inner, d.v);
+        }
       },
     });
   }
@@ -408,12 +504,12 @@
     editing = null;
     lastRange = null;
     e.el.removeAttribute("contenteditable");
-    e.el.classList.remove("hpe-editing");
+    e.el.classList.remove("hpe-editing", "hpe-around");
     if (save_ && changed(e)) saveBlock(e.el, e.align, e.tag);
     else if (!save_ && changed(e)) {
-      e.el.innerHTML = e.shown;
+      putBack(e);
       if (e.align !== undefined || e.tag) say("redraw", {}); // what the toolbar changed on the block: drawn again
-    } else if (e.el.innerHTML !== e.shown && !known.has(e.el) && !e.el.hasAttribute("data-hpe-y")) e.el.innerHTML = e.shown;
+    } else if (e.el.innerHTML !== e.shown && !known.has(e.el) && !e.el.hasAttribute("data-hpe-y")) putBack(e);
     if (!keepGoing) {
       session = false;
       say("editing", { on: false });
@@ -431,6 +527,8 @@
     if (SPLIT.indexOf(tag) < 0) return lineBreak(); // a table cell, a link, a span: a line break
     var sel = getSelection();
     if (!sel.rangeCount || !X.contains(sel.getRangeAt(0).startContainer)) return;
+    // in a piece drawn as a box of its own (a chip, a card's title): a new line in that piece, not a new block
+    if (pieceAt(sel.getRangeAt(0).startContainer, X) !== X) return lineBreak();
     var r = sel.getRangeAt(0);
     if (!r.collapsed) r.deleteContents();
     var rest = document.createRange();
@@ -447,7 +545,7 @@
         if (a.name === "id" || a.name === "contenteditable" || a.name.indexOf("data-hpe") === 0) continue;
         Y.setAttribute(a.name, a.value);
       }
-      Y.classList.remove("hpe-editing", "hpe-sel");
+      Y.classList.remove("hpe-editing", "hpe-sel", "hpe-around");
       if (Y.getAttribute("class") === "") Y.removeAttribute("class");
     }
     Y.setAttribute("data-hpe-y", "");
@@ -458,7 +556,7 @@
     var align = e.align, retagTo = e.tag;
     editing = null;
     X.removeAttribute("contenteditable");
-    X.classList.remove("hpe-editing");
+    X.classList.remove("hpe-editing", "hpe-around");
     if (align !== undefined || retagTo) saveBlock(X, align, retagTo); // the toolbar's changes on X go first
     save({
       op: "split",
@@ -466,12 +564,18 @@
       body: function () {
         var id = ident(X);
         if (!id) return null;
-        return { k: id.k, key: id.key, head: X.innerHTML, tail: Y.innerHTML, as_p: asP };
+        return { k: id.k, key: id.key, head: inner(X), tail: inner(Y), as_p: asP };
       },
       done: function (d) {
         renumber(d.tail);
-        if (d.head) known.set(X, { k: d.head.k, key: d.head.key, src: d.head.src, v: d.v });
-        if (d.tail) known.set(Y, { k: d.tail.k, key: d.tail.key, src: d.tail.src, v: d.v });
+        if (d.head) {
+          known.set(X, { k: d.head.k, key: d.head.key, src: d.head.src, v: d.v });
+          adopt(X, d.head.inner, d.v);
+        }
+        if (d.tail) {
+          known.set(Y, { k: d.tail.k, key: d.tail.key, src: d.tail.src, v: d.v });
+          adopt(Y, d.tail.inner, d.v);
+        }
       },
     });
     openText(Y, null, null, "start");
@@ -504,7 +608,7 @@
     if (e.align !== undefined || e.tag) return; // toolbar changes on this block: save them first (leave the block)
     editing = null;
     e.el.removeAttribute("contenteditable");
-    e.el.classList.remove("hpe-editing");
+    e.el.classList.remove("hpe-editing", "hpe-around");
     asSource(X);
     asSource(Y);
     if (blank(X)) X.innerHTML = "";
@@ -519,12 +623,15 @@
       body: function () {
         var id = ident(Y);
         if (!id) return null;
-        return { k: id.k, key: id.key, merged: X.innerHTML };
+        return { k: id.k, key: id.key, merged: inner(X) };
       },
       done: function (d) {
         renumber(d.block);
         known.delete(Y);
-        if (d.block) known.set(X, { k: d.block.k, key: d.block.key, src: d.block.src, v: d.v });
+        if (d.block) {
+          known.set(X, { k: d.block.k, key: d.block.key, src: d.block.src, v: d.v });
+          adopt(X, d.block.inner, d.v);
+        }
       },
     });
     openText(X, null, null, "end", true);
@@ -727,6 +834,47 @@
     true
   );
 
+  // ── what a click would pick, framed under the pointer ──
+  // One dashed frame on the piece a click picks (the text's piece, the block, a box, a picture) — not on every box the
+  // pointer is in, which framed the whole group around it. Drawn outside <body>, like the handles: nothing is put on
+  // the document's own elements.
+  var hoverBox = null, hoverEl = null;
+  function hoverAt(el) {
+    if (!el || el === selected || !editMode || dragging || jumping || !el.isConnected) {
+      hoverEl = null;
+      if (hoverBox) hoverBox.style.display = "none";
+      return;
+    }
+    if (!hoverBox) {
+      hoverBox = document.createElement("hpe-hover");
+      hoverBox.setAttribute("data-hpe", "");
+      hoverBox.style.cssText = "all:initial;position:fixed;display:none;box-sizing:border-box;border:1px dashed #7cc4ea;z-index:2147483646";
+      hoverBox.style.setProperty("pointer-events", "none", "important");
+      root.appendChild(hoverBox);
+    }
+    var r = el.getBoundingClientRect();
+    hoverEl = el;
+    hoverBox.style.display = "block";
+    hoverBox.style.left = r.left - 2 + "px";
+    hoverBox.style.top = r.top - 2 + "px";
+    hoverBox.style.width = r.width + 4 + "px";
+    hoverBox.style.height = r.height + 4 + "px";
+  }
+  addEventListener(
+    "mouseover",
+    function (ev) {
+      var t = ev.target;
+      if (!t || t.nodeType !== 1 || uiPart(t) || t === document.body || t === root) return hoverAt(null);
+      var block = t.tagName === "IMG" ? null : textBlock(t);
+      hoverAt(block ? pieceAt(t, block) : stampOf(t, "data-hpe-e"));
+    },
+    true
+  );
+  addEventListener("mouseout", function (ev) { if (!ev.relatedTarget) hoverAt(null); }, true);
+  ["scroll", "keydown", "wheel"].forEach(function (type) {
+    addEventListener(type, function () { if (hoverEl) hoverAt(null); }, { capture: true, passive: true });
+  });
+
   // ── pointer and keys, in hand-editing mode only ────────────────────
   // While a version made elsewhere waits, or while this preview is being replaced, the press itself moves on, not the
   // click that ends it: the release may come on the new preview (or nowhere), and keys typed right after the press go
@@ -753,13 +901,13 @@
       var t = under(ev);
       if (editing && editing.el.contains(t) && t.tagName !== "IMG") return; // moving the caret in the open text
       var block = t.tagName === "IMG" ? null : textBlock(t);
-      var el = block || (closing ? stampOf(t, "data-hpe-e") : null); // (a picture while a version waits: picked on click)
+      var el = block ? pieceAt(t, block) : closing ? stampOf(t, "data-hpe-e") : null; // (a picture while a version waits: picked on click)
       if (!el) return;
       ev.preventDefault();
       ev.stopPropagation();
       pressActed = true;
       say("clicked", {}); // at once: an action pressed before this stops rather than hit what is pressed now
-      var r = el.getBoundingClientRect();
+      var r = (block || el).getBoundingClientRect(); // (the place is in the text: a piece of it opens its text)
       reopenLater(el, { dx: ev.clientX - r.left, dy: ev.clientY - r.top }, !block);
     },
     true
@@ -775,15 +923,21 @@
         return;
       }
       var t = under(ev);
-      if (editing && editing.el.contains(t) && t.tagName !== "IMG") return; // moving the caret
+      if (editing && editing.el.contains(t) && t.tagName !== "IMG") {
+        // moving the caret in the open text — and the piece of it under the pointer is picked
+        var at = pieceAt(t, editing.el);
+        if (at !== selected) select(at);
+        return;
+      }
       userActed = true;
       say("clicked", {}); // at once: an action pressed before this click stops rather than hit what is clicked now
       ev.preventDefault();
       ev.stopPropagation();
       var block = t.tagName === "IMG" ? null : textBlock(t);
+      var piece = block ? pieceAt(t, block) : null; // the smallest piece there with a box of its own, or the block
       if (block && (waiting || closing) && !(editing && editing.el === block)) {
         var r = block.getBoundingClientRect();
-        reopenLater(block, { dx: ev.clientX - r.left, dy: ev.clientY - r.top });
+        reopenLater(piece, { dx: ev.clientX - r.left, dy: ev.clientY - r.top });
         return;
       }
       if (block) {
@@ -792,7 +946,7 @@
           say("editing", { on: false });
           settle();
         }
-        select(block);
+        select(refind(block, piece)); // typed in its block, the piece picked
         return;
       }
       if (editing) closeText(true);
@@ -809,10 +963,10 @@
       var t = under(ev);
       var block = t.tagName === "IMG" ? null : textBlock(t);
       var link = t.closest ? t.closest("a") : null;
-      var el = t.tagName === "IMG" ? t : link && block && block.contains(link) && link.hasAttribute("data-hpe-e") ? link : block || stampOf(t, "data-hpe-e");
+      var el = t.tagName === "IMG" ? t : link && block && block.contains(link) && link.hasAttribute("data-hpe-e") ? link : block ? pieceAt(t, block) : stampOf(t, "data-hpe-e");
       if (!el) return;
       if (editing) closeText(true);
-      select(el);
+      select(block ? refind(block, el) : el);
       var x = ev.clientX, y = ev.clientY;
       whenIdle(function () { say("menu", { x: x, y: y }); });
     },
@@ -866,7 +1020,7 @@
         var composing = ev.isComposing || ev.keyCode === 229;
         var u = undoKey(ev);
         if (u) {
-          if (editing.el.innerHTML === editing.base && editing.align === undefined && !editing.tag) {
+          if (inner(editing.el) === editing.base && editing.align === undefined && !editing.tag) {
             ev.preventDefault(); // nothing typed here to take back: the document's own undo (after Enter: the split)
             say("key", { name: u }); // (before the text closes: closing may draw a waiting version)
             closeText(false);
@@ -1456,10 +1610,11 @@
     Object.keys(out).forEach(function (p) { el.style.setProperty(p, out[p]); });
   }
   function startDrag(ev, name) {
-    var el = selected;
-    if (!movable(el)) return;
+    if (!movable(selected)) return;
     flushNudge();
     if (editing) closeText(true); // grabbing a text box's frame ends the typing in it (saved first)
+    var el = selected; // (closing the text may have put its pieces back: the same piece, picked)
+    if (!movable(el)) return;
     var base = shiftOf(el);
     var k = scaleOf(el, base);
     if (!k.x || !k.y) {
@@ -1715,6 +1870,7 @@
         if (editing) closeText(true);
         flushNudge();
         select(null, true);
+        hoverAt(null);
       }
       uiKick();
     } else if (m.kind === "flush") {
@@ -1806,7 +1962,8 @@
       if (m.type && el && editMode) {
         // just put in (a new paragraph, a list, a table): typing starts in it, in its first text — with the keys the
         // person typed on the page while this was being drawn
-        var first = el.matches("[data-hpe-t]") ? el : el.querySelector("[data-hpe-t]");
+        // (a piece of a text: its text is opened, the piece stays picked)
+        var first = el.matches("[data-hpe-t]") ? el : el.closest("[data-hpe-t]") || el.querySelector("[data-hpe-t]");
         var px = null, py = null;
         if (first && m.at) first.scrollIntoView({ block: "nearest", inline: "nearest" }); // (the place must be on screen)
         if (first && m.at && m.at.dx != null) {
@@ -1826,7 +1983,7 @@
             caretTo(first, Math.max(0, Math.min(m.at.chars, first.textContent.length)));
             aheadMark = caretChars(first);
           }
-          el = first;
+          el = first.contains(el) && el !== first ? refind(first, el) : first;
           say("opened", {});
         }
       }

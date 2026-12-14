@@ -282,7 +282,14 @@ def create_app(
 
     # ── typing in the preview: a block saved by its element number, and Enter splitting it ──
     def written(w: htmldoc.Written) -> dict:
-        return {"k": w.k, "key": w.key, "src": w.src, "shift_from": w.shift_from, "shift": w.shift}
+        return {
+            "k": w.k,
+            "key": w.key,
+            "src": w.src,
+            "shift_from": w.shift_from,
+            "shift": w.shift,
+            "inner": [{"k": k, "key": key, "tag": tag} for k, key, tag in w.inner],
+        }
 
     ALIGN_SAID = {"left": "왼쪽", "center": "가운데", "right": "오른쪽", "justify": "양쪽", "": "기본"}
 

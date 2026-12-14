@@ -517,6 +517,20 @@ def _style_text(props: dict[str, str]) -> str:
     return "; ".join(f"{k}: {v}" for k, v in props.items())
 
 
+def _unmarked(event: tuple) -> tuple:
+    """A start event without the preview's marks: data-hpe-* attributes, hpe-* classes, a class left empty."""
+    attrs = []
+    for name, value in event[3]:
+        if name.startswith("data-hpe"):
+            continue
+        if name == "class":
+            value = " ".join(c for c in (value or "").split() if not c.startswith("hpe-"))
+            if not value:
+                continue
+        attrs.append((name, value))
+    return (*event[:3], tuple(attrs))
+
+
 def clean_fragment(new: str, old: str, fonts: set[str] | None = None) -> str:
     """The edited fragment, reduced to what a person may write by hand: formatting tags, <br>, start tags that were
     already in the fragment (kept as spelled), and what the toolbar makes — a <span> with plain colour, size, typeface
@@ -524,8 +538,10 @@ def clean_fragment(new: str, old: str, fonts: set[str] | None = None) -> str:
     if len(new) > FRAGMENT_MAX:
         raise DocError(f"고친 글이 너무 깁니다({FRAGMENT_MAX}자 이하).")
     # start tags already in the fragment, by name and attributes (a browser may re-quote or re-escape them):
-    # written back as they were spelled in the source
-    old_events = [e for e in _Events(old).events if e[0] == "start"]
+    # written back as they were spelled in the source. The preview's own marks on an element inside (its number, the
+    # frame of a picked element: data-hpe-*, class hpe-*, a class left empty when that was taken off) are not the
+    # document's and do not make a tag another one.
+    old_events = [_unmarked(e) for e in _Events(old).events if e[0] == "start"]
     kept = {(e[1], e[3]): e[2] for e in old_events}
     # the same tags with their style or address changed by the toolbar: found by their other attributes
     similar = {
@@ -592,6 +608,7 @@ def clean_fragment(new: str, old: str, fonts: set[str] | None = None) -> str:
         if e[0] == "text":
             out.append(text_out(e[1]))
         elif e[0] == "start":
+            e = _unmarked(e)
             tag = e[1]
             if tag == "br":
                 out.append("<br>")
@@ -689,14 +706,16 @@ def document_fonts(src: str) -> list[str]:
 
 @dataclass(frozen=True)
 class Written:
-    """Where a saved block is now: its element number and fingerprint, its content as written; and how the numbers of
-    the elements after it moved (elements numbered `shift_from` and later in the version before moved by `shift`)."""
+    """Where a saved block is now: its element number and fingerprint, its content as written; how the numbers of
+    the elements after it moved (elements numbered `shift_from` and later in the version before moved by `shift`); and
+    the elements inside it now, in source order (number, fingerprint, tag): the preview picks them one by one."""
 
     k: int
     key: str
     src: str
     shift_from: int
     shift: int
+    inner: tuple[tuple[int, str, str], ...] = ()
 
 
 def _text_block(src: str, nodes: list[Node], e: Element) -> Node:
@@ -711,8 +730,10 @@ def _written(out: str, start: int, before: list[Element], old_end: int) -> Writt
     k = next(i for i, e in enumerate(after) if e.start == start)
     node = parse(out)[after[k].node]
     inner = out[node.open_end : node.close_start] if node.close_start is not None else ""
+    end = after[k].end
+    inside = tuple((i, e.key, e.tag) for i, e in enumerate(after) if i > k and e.start < end)
     return Written(
-        k, after[k].key, inner, sum(1 for e in before if e.start < old_end), len(after) - len(before)
+        k, after[k].key, inner, sum(1 for e in before if e.start < old_end), len(after) - len(before), inside
     )
 
 

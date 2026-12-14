@@ -98,6 +98,20 @@ ANIM = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>등�
 <section class="card"><h2>둘째 장</h2><p>짧은 글</p></section>
 </body></html>
 """
+PIECES = """<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>조각 덱</title><style>
+body{margin:0;font:20px sans-serif}.slide{width:900px;height:500px;padding:40px;box-sizing:border-box}
+.chips{display:flex;gap:16px;margin-bottom:40px}.chip{padding:6px 14px;border:1px solid #888;border-radius:14px}
+.card{width:300px;padding:20px;border:1px solid #ccc}
+.card .num{display:inline-block;width:28px;height:28px;border-radius:50%;background:#fd9;text-align:center}
+.card b,.card small{display:block}
+</style></head><body>
+<section class="slide">
+<div class="chips" id="chips"><span class="chip">계획</span><span class="chip">개발</span><span class="chip">운영</span></div>
+<div class="card" id="card"><span class="num">1</span><b>첫 단계</b><small>설명 <em>글</em></small></div>
+</section>
+</body></html>
+"""
 SWIPE = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>넘겨보기 덱</title>
 <style>body{margin:0;font-family:sans-serif}.wrap{width:460px}
 #deck{display:flex;gap:10px;overflow-x:auto;scroll-behavior:smooth;scroll-snap-type:x mandatory}
@@ -2601,6 +2615,123 @@ def main() -> int:
                 and '<span style="font-family: Pretendard"><i>제품팀</i></span>' in line,
                 line,
             )
+
+            # ── P: the smallest piece is picked, not the group it is in (as PowerPoint picks one shape) ──
+            # a row of chips and a card whose number, title and line are boxes of their own, all in one block of text:
+            # a click picks the piece under it and types in it; it moves, takes a new line and is deleted on its own
+            pieces_file = Path(data) / "pieces.html"
+            pieces_file.write_text(PIECES, encoding="utf-8")
+            doc_p, frame = upload(pieces_file)
+
+            def picked_now():
+                return view().evaluate(
+                    """() => { const s = document.querySelector('.hpe-sel'), e = document.querySelector('.hpe-editing');
+                    const name = el => el ? (el.id ? '#' + el.id : el.tagName.toLowerCase() + '.' + (el.getAttribute('class') || '').split(' ').filter(c => !c.startsWith('hpe-')).join('.')) + ':' + el.textContent : null;
+                    return { sel: name(s), open: e ? e.id : null, around: !!(e && e.classList.contains('hpe-around')),
+                             marks: document.querySelectorAll('.hpe-sel').length }; }"""
+                )
+
+            frame.locator("#chips .chip", has_text="계획").hover()  # one dashed frame: on what a click would pick
+            page.wait_for_timeout(200)
+            p_hover = view().evaluate(
+                """() => { const h = document.querySelector('hpe-hover'), c = [...document.querySelectorAll('.chip')][0];
+                if (!h || getComputedStyle(h).display === 'none') return null;
+                const a = h.getBoundingClientRect(), b = c.getBoundingClientRect();
+                return [Math.round(a.left - b.left), Math.round(a.top - b.top), Math.round(a.width - b.width), Math.round(a.height - b.height),
+                        getComputedStyle(document.querySelector('#chips')).outlineStyle]; }"""
+            )
+            check(
+                "P0: the pointer over a chip frames that chip alone (not the row and the slide around it)",
+                p_hover == [-2, -2, 4, 4, "none"],
+                str(p_hover),
+            )
+            frame.locator("#chips .chip", has_text="개발").click()
+            page.wait_for_timeout(300)
+            p_chip = picked_now()
+            expect(page.locator("[data-path]")).to_contain_text("span.chip", timeout=5000)
+            p_path = page.locator("[data-path]").inner_text()
+            page.keyboard.press("End")
+            page.keyboard.type("X")
+            frame.locator("#chips .chip", has_text="운영").click()  # in the open text: the caret moves, 운영 is picked
+            page.wait_for_timeout(300)
+            p_other = picked_now()
+            page.click('[data-cmd="save"]')
+            got_typed = wait_source(doc_p, lambda t: "개발X" in t, "P typed")
+            frame.locator("#chips .chip", has_text="운영").click()  # (saved, not drawn again: still its own piece)
+            page.wait_for_timeout(300)
+            p_after_save = picked_now()
+            page.keyboard.press("Escape")  # the text closes, 운영 stays picked
+            v_p = server_label(doc_p)
+            for _ in range(3):
+                page.keyboard.press("ArrowRight")
+            got_moved = wait_source(doc_p, lambda t: "translate" in t, "P moved")
+            expect(page.locator("iframe[data-frame][data-ready]")).to_have_attribute("data-ready", str(v_p + 1), timeout=15000)
+            page.wait_for_timeout(400)
+            want_moved = PIECES.replace(">개발<", ">개발X<").replace(
+                '<span class="chip">운영</span>', '<span class="chip" style="translate: 3px">운영</span>'
+            )
+            check(
+                "P1: a click on a chip in a row of chips (one block of text) picks that chip and types in it; a click on "
+                "another chip of the open text picks that one; after the save, a third click still picks the chip alone",
+                p_chip == {"sel": "span.chip:개발", "open": "chips", "around": True, "marks": 1}
+                and p_path.rstrip().endswith("span.chip")
+                and p_other == {"sel": "span.chip:운영", "open": "chips", "around": True, "marks": 1}
+                and p_after_save["sel"] == "span.chip:운영"
+                and got_typed == PIECES.replace(">개발<", ">개발X<"),
+                f"{p_chip} {p_path!r} {p_other} {p_after_save}",
+            )
+            check(
+                "P2: the arrow keys move the picked chip alone: only its own translate is written, nothing of the "
+                "editor's marks reaches the file",
+                got_moved == want_moved and "hpe" not in got_moved,
+                next((ln for ln in got_moved.splitlines() if 'id="chips"' in ln), ""),
+            )
+            frame.locator("#card b").click()
+            page.wait_for_timeout(300)
+            p_title = picked_now()
+            page.keyboard.press("End")
+            page.keyboard.press("Enter")  # in a piece: a new line in it, the card is not split in two
+            page.keyboard.type("둘")
+            page.click('[data-cmd="save"]')
+            got_enter = wait_source(doc_p, lambda t: "둘" in t, "P enter")
+            cb = frame.locator("#card").bounding_box()
+            page.wait_for_timeout(300)
+            frame.locator("#card").click(position={"x": cb["width"] - 12, "y": 34})  # beside the number: the card itself
+            page.wait_for_timeout(300)
+            p_card = picked_now()
+            check(
+                "P3: in a card, the title (a box of its own) is picked; Enter in it is a new line in the title, not a "
+                "second card; a click on the card beside its pieces picks the card",
+                p_title == {"sel": "b.:첫 단계", "open": "card", "around": True, "marks": 1}
+                and got_enter == want_moved.replace("<b>첫 단계</b>", "<b>첫 단계<br>둘</b>")
+                and p_card["sel"] == "#card:1첫 단계둘설명 글" and p_card["around"] is False,
+                f"{p_title} {p_card} {next((ln for ln in got_enter.splitlines() if 'id=\"card\"' in ln), '')}",
+            )
+            page.keyboard.press("Escape")
+            page.keyboard.press("Escape")
+            v_p = server_label(doc_p)
+            frame.locator("#chips .chip", has_text="계획").click(button="right")
+            expect(page.locator("[data-menu]")).to_be_visible(timeout=5000)
+            page.click('[data-menu-do="del"]')
+            got_del = wait_source(doc_p, lambda t: "계획" not in t, "P del")
+            expect(page.locator("iframe[data-frame][data-ready]")).to_have_attribute("data-ready", str(v_p + 1), timeout=15000)
+            page.wait_for_timeout(400)
+            frame.locator("#chips .chip", has_text="개발X").click()  # (drawn again: its text as the source has it)
+            page.wait_for_timeout(300)
+            page.keyboard.type("Z")
+            page.keyboard.press("Escape")  # typing taken back: the chip stays picked
+            page.wait_for_timeout(300)
+            p_back = picked_now()
+            check(
+                "P4: right-click → 삭제 on a chip deletes that chip alone; Escape after typing in a chip takes the "
+                "typing back and keeps the chip picked",
+                got_del == got_enter.replace('<span class="chip">계획</span>', "")
+                and p_back == {"sel": "span.chip:개발X", "open": None, "around": False, "marks": 1}
+                and source(doc_p) == got_del,
+                f"{p_back} {next((ln for ln in got_del.splitlines() if 'id=\"chips\"' in ln), '')}",
+            )
+            page.screenshot(path=str(out / "P-pieces.png"))
+            page.keyboard.press("Escape")
 
             # ── G (only with --real-deck) ─────────────────────────────
             if args.real_deck:

@@ -975,3 +975,24 @@ def test_a_found_element_that_changed_must_still_read_like_the_one_clicked():
     # a few words added: still the same text
     grown = old.replace("처음에 있던 긴 문장입니다", "처음에 있던 긴 문장입니다 (덧붙임)")
     assert htmldoc.map_element(old, grown, k, elems[k].key) is not None
+
+
+def test_typing_in_a_block_ignores_the_previews_marks_on_its_pieces():
+    # a picked chip carries the preview's frame (class hpe-sel) and number (data-hpe-e); a piece let go of may keep an
+    # empty class: none of it is the document's, and no tag is dropped or rewritten for it
+    old = '<span class="chip">개발</span><b>굵게</b><img src="a.png" alt="">'
+    new = '<span class="chip hpe-sel" data-hpe-e="5">개발X</span><b class="">굵게</b><img src="a.png" alt="" class="">'
+    assert htmldoc.clean_fragment(new, old) == '<span class="chip">개발X</span><b>굵게</b><img src="a.png" alt="">'
+    # a class the source had empty stays as it was spelled
+    assert htmldoc.clean_fragment('<span class="">a</span>', '<span class="">a</span>') == '<span class="">a</span>'
+
+
+def test_a_saved_block_lists_the_elements_inside_it():
+    src = '<body>\n<div class="chips"><span class="chip">계획</span><span class="chip"><b>개발</b></span></div>\n<p>끝</p>\n</body>'
+    k, e = _el(src, "div", "계획")
+    out, w = htmldoc.patch_block(src, k, e.key, '<span class="chip">계획</span><span class="chip"><b>개발</b>X</span>')
+    after = htmldoc.elements(out)
+    assert [t for _, _, t in w.inner] == ["span", "span", "b"]
+    assert [i for i, _, _ in w.inner] == [k + 1, k + 2, k + 3]
+    assert all(after[i].key == key for i, key, _ in w.inner)
+    assert after[k + 4].tag == "p"  # (the element after the block is not inside it)
