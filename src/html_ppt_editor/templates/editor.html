@@ -151,6 +151,13 @@
     </div>
 
     <form class="ask" data-ask>
+      {% if s.ask_token %}
+      <div class="token-row">
+        <label for="claude-token">Claude 토큰</label>
+        <input id="claude-token" type="password" autocomplete="off" spellcheck="false" placeholder="claude setup-token 으로 만든 토큰" data-token>
+      </div>
+      <p class="token-help">각자의 Claude 로 돕니다 — 터미널에서 <code>claude setup-token</code> 을 실행해 나온 토큰을 넣으세요. 이 브라우저에만 저장되고, 서버는 요청이 도는 동안만 씁니다.</p>
+      {% endif %}
       <label class="sr" for="ask-text">Claude 에게 보낼 요청</label>
       <textarea id="ask-text" name="text" rows="3" maxlength="8000" placeholder="어떻게 고칠지 적어 주세요 (Enter 보내기, Shift+Enter 줄바꿈)" required></textarea>
       <div class="ask-row">

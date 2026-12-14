@@ -33,6 +33,14 @@ MODELS = ("claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-ha
 DEFAULT_MODEL = "claude-sonnet-5-5"
 _LADDER = ("claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")  # higher first
 TEXT_MAX = 8000
+# a server for several people (--ask-token) calls Claude with the OAuth token the person put in (`claude setup-token`),
+# never with this machine's login: the token comes with each request and lives only in the claude process's env
+TOKEN = re.compile(r"[\x21-\x7e]{20,500}")
+TOKEN_NEEDED = "Claude 토큰을 넣어 주세요 — 터미널에서 `claude setup-token` 으로 만든 토큰을 요청 칸 위 'Claude 토큰'에 넣습니다."
+TOKEN_FAILED = (
+    "Claude 가 이 토큰을 받지 않았습니다(틀렸거나 만료됨) — 터미널에서 `claude setup-token` 으로 새 토큰을 만들어 "
+    "'Claude 토큰'에 다시 넣고 보내 주세요."
+)
 CHECK_WAIT = 12.0  # seconds html_check waits for the preview to draw the current version
 CHECK_POLL = 0.3
 STOP_GRACE = 8.0  # seconds a stopped turn may take to end on its own before it is cancelled
@@ -103,21 +111,33 @@ def lower_of(model: str) -> str | None:
     return _LADDER[_LADDER.index(model) + 1] if model in _LADDER[:-1] else None
 
 
-def agent_env() -> dict[str, str]:
+def agent_env(token: str | None = None, config_dir: Path | None = None) -> dict[str, str]:
     """The environment of the claude process: this server's, without the variables of a Claude Code session
     this server may have been started from (they would make the child think it is nested). Authentication is the
-    machine's `claude` login, or ANTHROPIC_API_KEY when it is set."""
-    return {k: v for k, v in os.environ.items() if k != "CLAUDECODE" and not k.startswith("CLAUDE_CODE_")}
+    machine's `claude` login, or ANTHROPIC_API_KEY when it is set — or, with a token, only that token: the SDK lays
+    these values over this server's own environment, so the API key and login are blanked, and the CLI looks for a
+    login in a folder of its own (config_dir) where there is none."""
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE" and not k.startswith("CLAUDE_CODE_")}
+    if token is not None:
+        env.update(
+            CLAUDE_CODE_OAUTH_TOKEN=token,
+            ANTHROPIC_API_KEY="",
+            ANTHROPIC_AUTH_TOKEN="",
+            CLAUDE_CONFIG_DIR=str(config_dir),
+        )
+    return env
 
 
 def _clip(text: str, limit: int = RESULT_SHOWN) -> str:
     return text if len(text) <= limit else text[: limit - 40] + f"\n…(이하 {len(text) - limit + 40}자 줄임)"
 
 
-def problem(kind: str | None, text: str = "") -> str:
-    """Why Claude answered with an error instead of a reply, for the person."""
+def problem(kind: str | None, text: str = "", token: bool = False) -> str:
+    """Why Claude answered with an error instead of a reply, for the person (token: the person's own token was used)."""
     low = (text or "").lower()
     if kind == "authentication_failed" or "login" in low or "authentication" in low or "api key" in low:
+        if token:
+            return TOKEN_FAILED
         return (
             "Claude 로그인이 필요합니다 — 이 서버를 띄운 계정에서 터미널에 `claude` 를 실행해 로그인하거나, "
             "ANTHROPIC_API_KEY 를 설정한 뒤 서버를 다시 띄우고 요청을 다시 보내 주세요."
@@ -135,9 +155,9 @@ def problem(kind: str | None, text: str = "") -> str:
 _SESSION_NAME = re.compile(r"[A-Za-z0-9_-]{1,80}")
 
 
-def claude_projects_dir() -> Path:
+def claude_projects_dir(config_dir: Path | None = None) -> Path:
     """Where the claude CLI keeps conversation records: <config dir>/projects/<working folder, encoded>/<session>.jsonl."""
-    base = os.environ.get("CLAUDE_CONFIG_DIR")
+    base = config_dir or os.environ.get("CLAUDE_CONFIG_DIR")
     return (Path(base) if base else Path.home() / ".claude") / "projects"
 
 
@@ -194,8 +214,13 @@ class Agent:
         client_factory: Callable | None = None,
         budget_usd: float = 3.0,
         check_wait: float = CHECK_WAIT,
+        ask_token: bool = False,
     ):
+        """ask_token: Claude is called only with the token each request brings (a server for several people); the
+        claude process then keeps its records in <data>/claude-config, not in this machine's ~/.claude."""
         self.store = store
+        self.ask_token = ask_token
+        self.config_dir = store.root / "claude-config" if ask_token else None
         self.bus = bus
         self.node = node if node is not None else shutil.which("node")
         self.client_factory = client_factory or _real_client
@@ -218,7 +243,10 @@ class Agent:
         """Delete the document, and the claude CLI's records of its conversations (only those files)."""
         meta = self.store.get(doc_id)
         self.store.delete(doc_id)  # refused while a turn runs
-        return forget_sessions([*(meta.get("sessions") or []), meta.get("sdk_session") or ""])
+        return forget_sessions(
+            [*(meta.get("sessions") or []), meta.get("sdk_session") or ""],
+            claude_projects_dir(self.config_dir),
+        )
 
     # ── record + publish ──
     def log(self, doc_id: str, event: dict) -> dict:
@@ -280,12 +308,21 @@ class Agent:
         return f"{text}{state}\n\n[지금 문서의 개요]\n{htmldoc.outline(src)}", shown
 
     async def send(
-        self, doc_id: str, text: str, model: str | None = None, picked: dict | None = None
+        self,
+        doc_id: str,
+        text: str,
+        model: str | None = None,
+        picked: dict | None = None,
+        token: str | None = None,
     ) -> dict:
-        """Put a request and start its turn. Returns the request's event."""
+        """Put a request and start its turn. Returns the request's event. token: the person's Claude OAuth token,
+        used (and required) only when the server asks for one; it is never written anywhere."""
         text = (text or "").strip()
         if not text:
             raise AgentError("요청을 적어 주세요.")
+        token = (token or "").strip() if self.ask_token else None
+        if token is not None and not TOKEN.fullmatch(token):
+            raise AgentError(TOKEN_NEEDED)
         if len(text) > TEXT_MAX:
             raise AgentError(f"요청이 너무 깁니다({TEXT_MAX}자 이하).")
         model = (model or "").strip() or None
@@ -302,7 +339,7 @@ class Agent:
         )
         self.store.patch(doc_id, status="running", turn=turn, model=model, told=event["n"])
         self.bus.publish(doc_id, {"type": "status", "status": "running"})
-        self.tasks[doc_id] = asyncio.create_task(self._turn(doc_id, prompt, turn, model))
+        self.tasks[doc_id] = asyncio.create_task(self._turn(doc_id, prompt, turn, model, token))
         return event
 
     async def stop(self, doc_id: str) -> bool:
@@ -455,7 +492,7 @@ class Agent:
 
         return [html_outline, html_read, html_search, html_edit, html_check]
 
-    def options(self, doc_id: str, meta: dict, model: str, tools: list):
+    def options(self, doc_id: str, meta: dict, model: str, tools: list, token: str | None = None):
         from claude_agent_sdk import (
             CanUseToolShadowedWarning,
             ClaudeAgentOptions,
@@ -479,16 +516,18 @@ class Agent:
         # its conversation records under one ~/.claude/projects folder for this data folder, not one per document
         work = self.store.root / "claude-work"
         work.mkdir(exist_ok=True)
+        if self.config_dir is not None:
+            self.config_dir.mkdir(mode=0o700, exist_ok=True)
         return ClaudeAgentOptions(
             model=model, fallback_model=lower_of(model), system_prompt=SYSTEM_PROMPT, tools=[],
             mcp_servers={"doc": create_sdk_mcp_server("doc", tools=tools)}, allowed_tools=list(TOOL_NAMES),
             can_use_tool=only_document_tools, setting_sources=[], strict_mcp_config=True, permission_mode="default",
-            resume=meta.get("sdk_session"), cwd=str(work), env=agent_env(), max_budget_usd=self.budget_usd,
+            resume=meta.get("sdk_session"), cwd=str(work), env=agent_env(token, self.config_dir), max_budget_usd=self.budget_usd,
             max_turns=40, include_partial_messages=True,
         )  # fmt: skip
 
     # ── one turn ──
-    async def _turn(self, doc_id: str, prompt: str, turn: int, model: str) -> None:
+    async def _turn(self, doc_id: str, prompt: str, turn: int, model: str, token: str | None = None) -> None:
         from claude_agent_sdk import CLINotFoundError
 
         started = time.monotonic()
@@ -496,7 +535,7 @@ class Agent:
         try:
             for attempt in range(2):
                 session = self.store.get(doc_id).get("sdk_session")
-                final, failed_text, raw = await self._attempt(doc_id, prompt, turn, model)
+                final, failed_text, raw = await self._attempt(doc_id, prompt, turn, model, token)
                 lost = session and attempt == 0 and LOST_SESSION in raw and doc_id not in self.stopping
                 if not lost:
                     break
@@ -544,7 +583,9 @@ class Agent:
             except StoreError:
                 pass  # the document was deleted meanwhile
 
-    async def _attempt(self, doc_id: str, prompt: str, turn: int, model: str) -> tuple[str, str, str]:
+    async def _attempt(
+        self, doc_id: str, prompt: str, turn: int, model: str, token: str | None = None
+    ) -> tuple[str, str, str]:
         """One conversation with the claude process → (final status, the failure to show, the raw failure text)."""
         from claude_agent_sdk import (
             AssistantMessage,
@@ -559,7 +600,7 @@ class Agent:
         final, failed_text, raw = "idle", "", ""
         meta = self.store.get(doc_id)
         tools = self.tools(doc_id, turn)
-        options = self.options(doc_id, meta, model, tools)
+        options = self.options(doc_id, meta, model, tools, token)
         session_before = meta.get("sdk_session")
         try:
             async with self.client_factory(options, tools) as client:
@@ -577,7 +618,7 @@ class Agent:
                     elif isinstance(message, AssistantMessage):
                         if message.error:
                             raw = " ".join(b.text for b in message.content if isinstance(b, TextBlock))
-                            failed_text = problem(message.error, raw)
+                            failed_text = problem(message.error, raw, token is not None)
                             continue
                         for block in message.content:
                             if isinstance(block, TextBlock) and block.text.strip():
@@ -628,9 +669,11 @@ class Agent:
             if doc_id in self.stopping:
                 final, failed_text = "stopped", ""
             else:
-                failed_text = problem(None, raw)
+                failed_text = problem(None, raw, token is not None)
         finally:
             self.clients.pop(doc_id, None)
+        if token:  # what is shown to everyone on the document never carries the token, whatever the CLI said
+            failed_text, raw = failed_text.replace(token, "(토큰)"), raw.replace(token, "(토큰)")
         return final, failed_text, raw
 
 

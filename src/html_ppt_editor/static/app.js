@@ -16,6 +16,8 @@
   var form = $("[data-ask]");
   var text = form.querySelector("textarea");
   var modelBox = $("[data-model]");
+  var tokenBox = $("[data-token]"); // only on a server for several people: each person's own Claude token
+  var TOKEN_KEY = "hpe.claude-token"; // kept in this browser only (the preview runs without this origin's storage)
   var picked = null; // {k, key, tag, text, img}
   var reselect = null; // the element to pick again once the next version is drawn (its number there)
   var reselectKey = null; // ... and its fingerprint, when a version from elsewhere may have moved the numbers
@@ -1384,17 +1386,30 @@
     flush().then(function () { location.href = href; }).catch(function (err) { flash(err.message); });
   });
   $("[data-stop]").addEventListener("click", function () { post("/stop").catch(function (e) { flash(e.message); }); });
+  if (tokenBox) {
+    try { tokenBox.value = localStorage.getItem(TOKEN_KEY) || ""; } catch (e) {}
+    tokenBox.addEventListener("change", function () {
+      var v = tokenBox.value.trim();
+      try { if (v) localStorage.setItem(TOKEN_KEY, v); else localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+    });
+  }
   form.addEventListener("submit", function (ev) {
     ev.preventDefault();
     var body = text.value.trim();
     if (!body || running) return;
+    var token = tokenBox ? tokenBox.value.trim() : undefined;
+    if (tokenBox && !token) {
+      flash("Claude 토큰을 먼저 넣어 주세요 — 터미널에서 claude setup-token 으로 만듭니다.");
+      tokenBox.focus();
+      return;
+    }
     setRunning(true);
     flush(!!picked)
       .catch(function (err) {
         if (!err.lostPick) throw err;
         flash("고른 요소를 지금 판에서 찾지 못해 요소 없이 보냅니다."); // the request still goes, without the pick
       })
-      .then(function () { return post("/send", { text: body, model: modelBox.value, picked: picked ? { k: picked.k, key: picked.key } : null }); })
+      .then(function () { return post("/send", { text: body, model: modelBox.value, picked: picked ? { k: picked.k, key: picked.key } : null, token: token }); })
       .then(function () { text.value = ""; })
       .catch(function (err) { setRunning(false); flash(err.message); });
   });

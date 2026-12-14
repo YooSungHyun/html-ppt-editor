@@ -167,6 +167,12 @@ body.editor { height: 100vh; display: flex; flex-direction: column; overflow: hi
 .ask textarea { width: 100%; resize: vertical; min-height: 70px; max-height: 40vh; font: inherit; font-size: 14px; padding: 9px 11px; border: 1px solid var(--rule); border-radius: var(--radius); }
 .ask textarea:focus { border-color: var(--blue); outline: none; box-shadow: 0 0 0 3px var(--blue-tint); }
 .ask-row { display: flex; align-items: center; gap: 8px; }
+.token-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.token-row label { color: var(--graphite); white-space: nowrap; }
+.token-row input { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--rule); border-radius: var(--radius); }
+.token-row input:focus { border-color: var(--blue); outline: none; box-shadow: 0 0 0 3px var(--blue-tint); }
+.token-help { margin: -4px 0 0; font-size: 12px; color: var(--graphite); line-height: 1.45; }
+.token-help code { font-size: 11.5px; }
 .ask-row select { font: inherit; font-size: 13px; padding: 5px 6px; border: 1px solid var(--rule); border-radius: var(--radius); background: #fff; max-width: 190px; }
 .ask-row .cost { font-size: 13px; color: var(--graphite); margin-right: auto; }
 

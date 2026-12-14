@@ -20,13 +20,23 @@ def main(argv: list[str] | None = None) -> int:
         "--allow-host", action="append", default=[], metavar="NAME",
         help="이 서버를 열 때 쓸 주소 이름을 더한다(기본: localhost·127.0.0.1·::1 과 --host 의 주소). 여러 번 줄 수 있다",
     )  # fmt: skip
+    parser.add_argument(
+        "--ask-token", action="store_true",
+        help="여럿이 쓰는 서버: Claude 를 이 기계의 로그인이 아니라 쓰는 사람이 화면에 넣은 OAuth 토큰(claude setup-token)으로 부른다",
+    )  # fmt: skip
     args = parser.parse_args(argv)
 
     try:
         loopback = ipaddress.ip_address(args.host).is_loopback
     except ValueError:
         loopback = args.host == "localhost"
-    if not loopback:
+    if not loopback and args.ask_token:
+        print(
+            f"주의: {args.host} 에 닿는 누구나 로그인 없이 문서를 보고 고칠 수 있습니다(Claude 는 각자의 토큰으로만 돕니다). "
+            "앞에 비밀번호를 거는 프록시를 두고, 그 프록시만 닿는 주소에 묶으세요(README).",
+            file=sys.stderr,
+        )
+    elif not loopback:
         print(
             f"주의: {args.host} 에 묶으면 이 주소에 닿는 누구나 로그인 없이 이 서버의 Claude 로그인으로 요청을 보낼 수 있습니다. "
             "원격 기계라면 127.0.0.1 로 두고 SSH 터널로 여세요(README).",
@@ -43,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     else:
         allowed = frozenset(LOOPBACK | {args.host.strip("[]").lower()} | {h.lower() for h in args.allow_host})
-    app = create_app(Path(args.data), budget_usd=args.budget, allowed_hosts=allowed)
+    app = create_app(Path(args.data), budget_usd=args.budget, allowed_hosts=allowed, ask_token=args.ask_token)
     print(f"HTML 대화형 편집기: http://{args.host}:{args.port}/  (데이터: {Path(args.data).resolve()})")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0

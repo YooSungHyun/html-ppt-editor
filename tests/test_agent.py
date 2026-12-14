@@ -537,3 +537,62 @@ def test_diff_of_a_claude_version_names_the_changed_lines_with_data_blobs_folded
     hunks = htmldoc.line_diff(CARD, CARD.replace(blob_line, blob_line.replace(old, old + " ", 1)))
     assert hunks and all(not BASE64_RUN.search(ln) for h in hunks for ln in h["old"] + h["new"])
     assert any("⟦DATA#" in ln for h in hunks for ln in h["new"])
+
+
+TOKEN = "sk-ant-oat01-" + "A1b2C3d4" * 6
+
+
+def test_a_server_that_asks_for_tokens_calls_claude_only_with_the_persons_token(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "machine-key")
+    store, doc, agent, scripts, log = _setup(tmp_path, ask_token=True)
+    for missing in (None, "", "  ", "too-short", "has a space " + TOKEN):
+        with pytest.raises(AgentError, match="Claude 토큰을 넣어"):
+            asyncio.run(agent.send(doc, "제목 바꿔줘", token=missing))
+    assert store.events(doc) == [] and store.get(doc)["status"] == "idle"  # nothing was started
+    scripts.append([("init", "sess-t"), ("text", "네."), ("result", 0.01, "sess-t")])
+    _run_turn(agent, doc, "제목 바꿔줘", token=" " + TOKEN + "\n")
+    env = log["options"].env
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == TOKEN
+    assert env["ANTHROPIC_API_KEY"] == "" and env["ANTHROPIC_AUTH_TOKEN"] == ""  # not this machine's key
+    config = Path(env["CLAUDE_CONFIG_DIR"])  # nor its login: the CLI looks in a folder of its own
+    assert config == tmp_path / "claude-config" and config.is_dir() and config.stat().st_mode & 0o077 == 0
+    assert store.get(doc)["status"] == "idle"
+    for path in tmp_path.rglob("*"):  # the token is written nowhere
+        if path.is_file():
+            assert TOKEN.encode() not in path.read_bytes(), path
+
+
+def test_a_refused_token_is_explained_without_showing_it(tmp_path):
+    store, doc, agent, scripts, _ = _setup(tmp_path, ask_token=True)
+    scripts.append(
+        [("error", "authentication_failed", f"401 OAuth access token is invalid: {TOKEN}"), ("result", 0.0)]
+    )
+    _run_turn(agent, doc, "제목 바꿔줘", token=TOKEN)
+    errors = [e for e in store.events(doc) if e["type"] == "error"]
+    assert store.get(doc)["status"] == "failed" and "이 토큰을 받지 않았습니다" in errors[0]["text"]
+    scripts.append([("raise", RuntimeError(f"boom {TOKEN}"))])
+    _run_turn(agent, doc, "다시", token=TOKEN)
+    errors = [e for e in store.events(doc) if e["type"] == "error"]
+    assert TOKEN not in errors[-1]["text"] and "(토큰)" in errors[-1]["text"]
+
+
+def test_a_server_for_one_person_ignores_a_token_and_uses_the_machines_login(tmp_path):
+    store, doc, agent, scripts, log = _setup(tmp_path)
+    scripts.append([("result", 0.01)])
+    _run_turn(agent, doc, "제목 바꿔줘", token=TOKEN)
+    env = log["options"].env
+    assert env.get("CLAUDE_CODE_OAUTH_TOKEN") != TOKEN
+    assert env.get("CLAUDE_CONFIG_DIR") != str(tmp_path / "claude-config")
+    assert not (tmp_path / "claude-config").exists()
+
+
+def test_a_token_servers_records_are_forgotten_in_its_own_folder(tmp_path):
+    store, doc, agent, scripts, _ = _setup(tmp_path, ask_token=True)
+    scripts.append([("init", "sess-a"), ("result", 0.0, "sess-a")])
+    _run_turn(agent, doc, "hi", token=TOKEN)
+    projects = tmp_path / "claude-config" / "projects" / "-work"
+    projects.mkdir(parents=True)
+    (projects / "sess-a.jsonl").write_text("{}")
+    (projects / "other.jsonl").write_text("{}")
+    assert [p.name for p in agent.delete(doc)] == ["sess-a.jsonl"]
+    assert [p.name for p in projects.iterdir()] == ["other.jsonl"]
