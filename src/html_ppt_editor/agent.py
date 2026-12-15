@@ -289,6 +289,10 @@ class Agent:
                     f"고른 요소: <{d['tag']}> '{d['text']}' ({d['lines']}줄) — 사람이 화면에서 이것을 골라 둔 채 요청했다. "
                     f"'이것·이 글·여기'는 이것이고, 대상을 말하지 않았으면 이것만 고친다. 원본:\n{d['snippet']}"
                 )
+        if (meta.get("bundle") or {}).get("parts"):
+            lines.append(
+                "이 문서의 그림·서체는 파일 안에 함께 묶여 있다: src·url() 의 uuid(11111111-2222-… 꼴)가 그 주소이니 글자 그대로 둔다."
+            )
         since = [
             e
             for e in self.store.events(doc_id, after=int(meta.get("told") or 0))

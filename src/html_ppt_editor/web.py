@@ -18,7 +18,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from html_ppt_editor import files, htmldoc, preview, textcodec
+from html_ppt_editor import bundle, files, htmldoc, preview, textcodec
 from html_ppt_editor.agent import DEFAULT_MODEL, MODELS, Agent, AgentError, Bus
 from html_ppt_editor.store import Busy, NotFound, Store, StoreError
 
@@ -130,6 +130,10 @@ def create_app(
     ):
         app.add_exception_handler(kind, refused(status))
 
+    def beside(meta: dict, name: str) -> str:
+        """The path of a file in the document's own folder."""
+        return posixpath.join(posixpath.dirname(meta["main"]), name)
+
     def state(doc_id: str) -> dict:
         meta = store.get(doc_id)
         text = store.current(doc_id, meta)
@@ -137,6 +141,8 @@ def create_app(
         if meta["kind"] == "zip":
             root = store.files_dir(doc_id)
             file_set = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+        if meta.get("bundle"):
+            file_set = (file_set or set()) | {beside(meta, uuid) for uuid in meta["bundle"]["parts"]}
         return {
             "id": doc_id, "name": meta["name"], "kind": meta["kind"], "main": meta["main"],
             "encoding": textcodec.label(meta["encoding"], meta["bom"]), "status": meta["status"],
@@ -145,7 +151,7 @@ def create_app(
             "steps": len(meta["hist"]) - 1, "chars": len(text),
             "missing": files.missing_assets(text, meta["main"], file_set),
             "frame": f"/docs/{doc_id}/view/{quote(meta['main'])}", "ask_key": agent.ask_key,
-            "terminal": term is not None,
+            "terminal": term is not None, "sealed": not meta.get("bundle") and bundle.packed(text),
         }  # fmt: skip
 
     # ── pages ──
@@ -173,7 +179,7 @@ def create_app(
             return home(request, str(e), 400)
         meta = store.create(
             name=up.name, kind=up.kind, main=up.main, encoding=up.encoding, bom=up.bom, text=up.text,
-            original=up.original, files=up.files, model=DEFAULT_MODEL,
+            original=up.original, files=up.files, bundle=up.bundle, model=DEFAULT_MODEL,
         )  # fmt: skip
         if wants_json:
             return {"id": meta["id"], "url": f"/docs/{meta['id']}"}
@@ -189,16 +195,21 @@ def create_app(
     def get_state(doc_id: str):
         return state(doc_id)
 
-    # ── the preview frame and the zip's files ──
+    # ── the preview frame, the zip's files and those packed in the document ──
     @app.get("/docs/{doc_id}/view/{path:path}")
     def view(doc_id: str, path: str):
         meta = store.get(doc_id)
         headers = {"Content-Security-Policy": preview.FRAME_CSP, "Cache-Control": "no-store"}
         if path == meta["main"]:
             body = preview.frame_html(
-                doc_id, store.current(doc_id, meta), store.version(meta), meta.get("view")
-            )
+                doc_id, store.current(doc_id, meta), store.version(meta), meta.get("view"),
+                meta.get("bundle"), store.parts_dir(doc_id),
+            )  # fmt: skip
             return HTMLResponse(body, headers=headers)
+        packed = (meta.get("bundle") or {}).get("parts") or {}
+        uuid = posixpath.basename(path)
+        if uuid in packed and path == beside(meta, uuid):
+            return Response((store.parts_dir(doc_id) / uuid).read_bytes(), media_type=packed[uuid], headers=headers)
         if meta["kind"] != "zip":
             return Response(status_code=404, headers=headers)
         clean = posixpath.normpath(path)

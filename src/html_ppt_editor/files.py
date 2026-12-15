@@ -1,8 +1,10 @@
 """Uploads in, downloads out. What comes back has the form of what went in: a .html gives a .html (in its own
-encoding), a .zip gives a .zip (its entries as uploaded, the document replaced by the current version)."""
+encoding), a .zip gives a .zip (its entries as uploaded, the document replaced by the current version). A page packed
+into a file that unpacks itself (bundle.py) is taken out to be edited and goes back into that file."""
 
 import base64
 import hashlib
+import html
 import io
 import posixpath
 import re
@@ -11,7 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
-from html_ppt_editor import textcodec
+from html_ppt_editor import bundle, textcodec
+from html_ppt_editor.bundle import Bundle
 
 HTML_MAX = 30 * 1024 * 1024
 ZIP_MAX = 100 * 1024 * 1024
@@ -40,6 +43,7 @@ class Upload:
     text: str
     original: bytes
     files: dict[str, bytes] | None  # zip entries by path (the document included); None for a .html
+    bundle: Bundle | None = None  # the document was packed in a shell: text is the page in it
 
 
 def _zip_name(info: zipfile.ZipInfo) -> str:
@@ -71,6 +75,15 @@ def _decode_html(data: bytes, label: str) -> textcodec.Decoded:
     return decoded
 
 
+def _unpack(text: str) -> tuple[str, Bundle | None]:
+    """The text to edit: the page inside, when the document is a shell that unpacks it."""
+    try:
+        found = bundle.unpack(text)
+    except bundle.TooBig as e:
+        raise UploadError(f"묶음을 풀면 너무 큽니다({bundle.UNPACKED_MAX // 1048576}MB 까지).") from e
+    return (found.page, found) if found else (text, None)
+
+
 def read_upload(filename: str, data: bytes) -> Upload:
     name = Path((filename or "").replace("\\", "/")).name or "document.html"
     if not data:
@@ -83,7 +96,8 @@ def read_upload(filename: str, data: bytes) -> Upload:
     if len(data) > HTML_MAX:
         raise UploadError(f"파일이 너무 큽니다({len(data) / 1048576:.1f}MB — {HTML_MAX // 1048576}MB 까지).")
     decoded = _decode_html(data, name)
-    return Upload(name, "html", name, decoded.encoding, decoded.bom, decoded.text, data, None)
+    text, inside = _unpack(decoded.text)
+    return Upload(name, "html", name, decoded.encoding, decoded.bom, text, data, None, inside)
 
 
 def _read_zip(name: str, data: bytes) -> Upload:
@@ -118,7 +132,8 @@ def _read_zip(name: str, data: bytes) -> Upload:
     )
     main = pages[0]
     decoded = _decode_html(files[main], main)
-    return Upload(name, "zip", main, decoded.encoding, decoded.bom, decoded.text, data, files)
+    text, inside = _unpack(decoded.text)
+    return Upload(name, "zip", main, decoded.encoding, decoded.bom, text, data, files, inside)
 
 
 # ── references to files the document needs ───────────────────────────
@@ -153,7 +168,7 @@ def asset_refs(text: str) -> set[str]:
     text = _COMMENT.sub(" ", _SCRIPT_BODY.sub(r"\1\2", text))
     styles = [m.group(1) for m in _STYLE_BLOCK.finditer(text)]
     text = _STYLE_BLOCK.sub(" ", text)
-    styles += [m.group(2) for m in _STYLE_ATTR.finditer(text)]
+    styles += [html.unescape(m.group(2)) for m in _STYLE_ATTR.finditer(text)]
     for m in _ASSET_ATTR.finditer(text):
         tag, attr = m.group(1).lower(), m.group(2).lower()
         if tag == "link":
@@ -233,6 +248,9 @@ _UPLOADED = re.compile(r"(?:^|/)img/up-[0-9a-f]{16}\.(?:png|jpg|gif|webp)$")
 # ── download ─────────────────────────────────────────────────────────
 def download(meta: dict, text: str, files_dir: Path) -> tuple[str, str, bytes]:
     """(file name, media type, bytes) of the current version, in the form it was uploaded."""
+    if meta.get("bundle"):  # back into the shell it came in
+        shell = files_dir / meta["main"] if meta["kind"] == "zip" else files_dir.parent / "original.bin"
+        text = bundle.fold(textcodec.decode(shell.read_bytes()).text, text)
     page = textcodec.encode(text, meta["encoding"], meta["bom"])
     if meta["kind"] != "zip":
         return meta["name"], "text/html", page

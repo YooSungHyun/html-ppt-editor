@@ -17,6 +17,13 @@
 
 GrapesJS나 Froala 같은 편집기 라이브러리는 쓰지 않습니다. 문서를 넣었다 빼기만 해도 원본을 다시 쓰기 때문입니다. 측정 결과는 [research.md](research.md)와 [bench/](bench)에 있습니다.
 
+### 스스로 풀리는 파일
+
+페이지와 그림·글꼴을 HTML 하나로 묶은 파일은 열릴 때 스크립트가 문서를 통째로 바꿉니다. 그대로 두면 화면의 요소가 원본에 하나도 없습니다. 그래서 `bundle.py`가 올릴 때 안의 페이지(JSON 문자열)를 꺼내 그것을 문서로 삼고, 묶여 있던 파일은 `parts/<uuid>`에 둡니다. 페이지가 부르는 주소가 uuid이므로 본문은 고치지 않아도 됩니다.
+
+- 미리보기 사본에서만 글꼴을 `data:`로 적어 넣고 `crossorigin`·`integrity`를 뺍니다. sandbox 안에서는 CORS로 받는 파일이 막히기 때문입니다.
+- 내려받을 때는 올린 파일의 그 문자열만 바꿔 넣습니다. 고치지 않았으면 바이트까지 같습니다.
+
 ## Claude가 하는 일
 
 [Claude Agent SDK](https://pypi.org/project/claude-agent-sdk/)로 요청 하나를 한 턴으로 돌립니다. 인증은 Anthropic API 키로만 합니다([서버로 열기](deploy.md#api-키)). 셸·파일·웹은 막고, 그 문서 하나에 묶인 도구 다섯 개만 줍니다.

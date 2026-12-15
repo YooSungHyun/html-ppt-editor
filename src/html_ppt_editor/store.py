@@ -4,6 +4,7 @@
         meta.json        state: name, how the upload was encoded, versions, head, Claude session, turn, cost, status
         original.bin     the bytes that were uploaded (a .html, or the .zip)
         files/           the zip's entries, as uploaded (only for a zip; pictures swapped in later go here too)
+        parts/           the pictures and fonts that were packed in the document, by uuid (only for a bundle.py file)
         versions/<n>.html  every version of the document text, UTF-8 (the download re-encodes it as uploaded)
         events.jsonl     the conversation and everything that happened, one JSON object per line
         lock             held while anything is written
@@ -23,6 +24,8 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+
+from html_ppt_editor.bundle import Bundle
 
 try:
     import fcntl
@@ -108,6 +111,9 @@ class Store:
     def files_dir(self, doc_id: str) -> Path:
         return self.dir(doc_id) / "files"
 
+    def parts_dir(self, doc_id: str) -> Path:
+        return self.dir(doc_id) / "parts"
+
     @contextmanager
     def locked(self, doc_id: str) -> Iterator[None]:
         with open(self.dir(doc_id) / "lock", "a+b") as handle:
@@ -158,6 +164,7 @@ class Store:
         text: str,
         original: bytes,
         files: dict[str, bytes] | None = None,
+        bundle: Bundle | None = None,
         model: str = "",
     ) -> dict:
         doc_id = f"{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
@@ -166,6 +173,8 @@ class Store:
         _write(path / "original.bin", original)
         for rel, data in (files or {}).items():
             _write(path / "files" / rel, data)
+        for uuid, (_, data) in (bundle.parts if bundle else {}).items():
+            _write(path / "parts" / uuid, data)
         _write(path / "versions" / "0.html", text.encode("utf-8"))
         (path / "events.jsonl").touch()
         meta = {
@@ -174,6 +183,8 @@ class Store:
             "turn": 0, "cost_usd": 0.0, "seq": 0, "head": 0, "events_n": 0, "told": 0, "check": None, "view": None,
             "hist": [{"n": 0, "by": "upload", "turn": 0, "at": now(), "what": "올린 원본"}],
         }  # fmt: skip
+        if bundle:
+            meta["bundle"] = bundle.meta()
         return self._save(meta)
 
     def delete(self, doc_id: str) -> None:

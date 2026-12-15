@@ -235,6 +235,11 @@
   }
   function showMissing(list) {
     var box = $("[data-missing]");
+    if (S.sealed) { // (bundle.py could not take the page out: what is shown is not in the source)
+      box.hidden = false;
+      box.textContent = "이 파일은 열릴 때 스크립트가 화면을 만드는 묶음 HTML 이라 화면에서 골라 고칠 수 없습니다. 묶기 전의 HTML 이 있으면 그것을 올려 주세요.";
+      return;
+    }
     if (!list.length) { box.hidden = true; return; }
     box.hidden = false;
     box.textContent =

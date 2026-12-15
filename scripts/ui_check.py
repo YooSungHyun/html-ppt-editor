@@ -11,6 +11,7 @@ Starts its own server on a free port with an empty data folder, then:
   E  a horizontally scrolling deck that remembers its view mode in localStorage: after a redraw it is still on
      card 5 and in the same mode
   F  a zip with a picture: the picture shows, the download is a zip
+  F2 a page packed in one file that unpacks itself: it is edited like any other, and the download unpacks itself too
 Screenshots go to --out. Exit code 0 when every check holds.
 usage: uv run python scripts/ui_check.py --out .harness/evidence/S10 [--no-claude]
 """
@@ -38,6 +39,7 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).resolve().parent.parent
 CARD = ROOT / "tests" / "fixtures" / "cardnews.html"
 SLIDES_FILE = ROOT / "tests" / "fixtures" / "slides.html"
+sys.path.insert(0, str(ROOT / "tests"))
 PNG_RED = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x10\x00\x00\x00\x10\x08\x02\x00\x00\x00\x90\x91h6\x00\x00\x00"
     b"\x19IDATx\x9cc\xf8\xcf\xc0\x80\x17\x8c\x8aF\x05\xa3\x82QA\x02\x00\x0b^\x03\xfd\x8b\x82\x9e\x8a\x00\x00\x00\x00IEND\xaeB`\x82"
@@ -614,6 +616,55 @@ def main() -> int:
                 len(added) == 1 and added[0].removeprefix("deck/") in z.read("deck/index.html").decode(),
                 str(z.namelist()),
             )
+            # ── F2 ────────────────────────────────────────────────────
+            from bundles import make_bundle
+
+            pic, code = "11111111-2222-4333-8444-555555555555", "66666666-7777-4888-8999-aaaaaaaaaaaa"
+            packed = Path(data) / "packed.html"
+            packed.write_text(
+                make_bundle(
+                    '<!DOCTYPE html>\n<html lang="ko"><head><meta charset="utf-8"><title>묶음 덱</title></head><body>\n'
+                    f'<section><h1>묶인 제목</h1><img src="{pic}" width="64"></section>\n<section><h2>둘째 장</h2></section>\n'
+                    f'<script src="{code}" crossorigin="anonymous"></script>\n</body></html>\n',
+                    {
+                        pic: ("image/png", PNG_RED, False),
+                        code: ("text/javascript", b"document.body.dataset.ran = window.__resources.red;", True),
+                    },
+                    resources=[("red", pic)],
+                ),
+                encoding="utf-8",
+            )
+            page.goto(base + "/")
+            page.set_input_files("input[type=file]", str(packed))
+            page.wait_for_url("**/docs/*")
+            expect(page.locator("iframe[data-frame][data-ready]")).to_be_attached(timeout=15000)
+            frame = page.locator("iframe[data-frame]").content_frame
+            page.wait_for_timeout(500)
+            check(
+                "F2: a packed page is drawn with its picture and its script",
+                frame.locator("img").evaluate("img => img.naturalWidth") == 16
+                and frame.locator("body").get_attribute("data-ran") == pic
+                and page.locator("[data-missing]").is_hidden(),
+            )
+            before = page.locator("[data-ver]").inner_text()
+            frame.locator("h1").click()
+            page.keyboard.press("End")
+            page.keyboard.type(" 고침")
+            page.click('[data-cmd="save"]')
+            expect(page.locator("[data-ver]")).not_to_have_text(before, timeout=15000)
+            with page.expect_download() as dl:
+                page.click("[data-download]")
+            got = Path(data) / "packed-edited.html"
+            got.write_bytes(Path(dl.value.path()).read_bytes())
+            check(
+                "F2: only the typed letters differ in the download",
+                got.read_text("utf-8") == packed.read_text("utf-8").replace("묶인 제목", "묶인 제목 고침"),
+            )
+            alone = page.context.new_page()
+            alone.goto(got.as_uri())
+            expect(alone.locator("h1")).to_have_text("묶인 제목 고침")
+            check("F2: and it unpacks itself when it is opened", alone.locator("section").count() == 2)
+            alone.close()
             # ── H ─────────────────────────────────────────────────────
             over_file = Path(data) / "overflow.html"
             over_file.write_text(OVERFLOW, encoding="utf-8")

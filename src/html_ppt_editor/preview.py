@@ -10,7 +10,8 @@ What is added to the copy, and only to it:
   * at the start of <head>: a hook that collects script errors and files that failed to load, and a stand-in for
     localStorage (an opaque origin has none): it starts from what the page saved before the last redraw, so a deck
     that remembers its view mode keeps it;
-  * at the end of <body>: the setup for the bridge script and the bridge itself (static/frame.js).
+  * at the end of <body>: the setup for the bridge script and the bridge itself (static/frame.js);
+  * for a page that was packed in one file (bundle.py), what its loader would have done: see `_loaded`.
 
 And one thing is turned off in it: a Content-Security-Policy the document sets itself in a <meta> (its http-equiv is
 renamed). Such a policy would block the inline hook and bridge, and the preview would never be ready. The isolation
@@ -18,10 +19,12 @@ does not rest on it: the response's own CSP sandbox and the iframe's sandbox are
 The downloaded file keeps its meta as it is.
 """
 
+import base64
 import json
 import re
 from pathlib import Path
 
+from html_ppt_editor import bundle as bundles
 from html_ppt_editor import htmldoc
 
 FRAME_CSP = "sandbox allow-scripts allow-popups allow-modals; frame-ancestors 'self'; base-uri 'self'; form-action 'none'"
@@ -60,7 +63,32 @@ def _small_int(value) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 100000 else 0
 
 
-def frame_html(doc_id: str, src: str, version: int, view: dict | None) -> str:
+_FONT = re.compile(r"font/|application/(?:x-)?font-|application/vnd\.ms-fontobject", re.I)
+_LOADING_TAG = re.compile(r"<(?:script|link)\b[^>]*>", re.I)
+_CHECKED = re.compile(r"""\s(?:integrity|crossorigin)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?(?=[\s/>])""", re.I)
+
+
+def _loaded(page: str, bundle: dict, parts: Path) -> tuple[str, str]:
+    """(the page, what goes before its scripts) as the loader of its shell would have made them. Its files are asked
+    for by uuid, next to the page, except the fonts: those are fetched with CORS, which a sandboxed page (and one
+    behind a password) does not pass, so they are written in. For the same reason the tags that load scripts and
+    styles lose their crossorigin and integrity."""
+
+    def font(m: re.Match) -> str:
+        mime = bundle["parts"].get(m[0], "")
+        if not _FONT.match(mime):
+            return m[0]
+        return f"data:{mime};base64,{base64.b64encode((parts / m[0]).read_bytes()).decode('ascii')}"
+
+    page = _LOADING_TAG.sub(lambda m: _CHECKED.sub("", m[0]), page)
+    resources = _script_safe(json.dumps(bundle["resources"], ensure_ascii=False))
+    return bundles.UUID.sub(font, page), f"<script data-hpe>window.__resources={resources};</script>"
+
+
+def frame_html(
+    doc_id: str, src: str, version: int, view: dict | None, bundle: dict | None = None, parts: Path | None = None
+) -> str:
+    """bundle, parts: what the document's record says of the files packed with it, and the folder they are in."""
     stamped, frag_src, elems = htmldoc.stamp(src)
     storage = (view or {}).get("storage") or {}
     if not isinstance(storage, dict):
@@ -85,6 +113,9 @@ def frame_html(doc_id: str, src: str, version: int, view: dict | None) -> str:
         f"<script data-hpe>\n{_script_safe((STATIC / 'frame.js').read_text(encoding='utf-8'))}\n</script>\n"
     )
     stamped = _CSP_META.sub(r"\1data-hpe-http-equiv\2", stamped)
+    if bundle:
+        stamped, resources = _loaded(stamped, bundle, parts)
+        hook += resources
     head = _HEAD.search(stamped)
     stamped = stamped[: head.end()] + hook + stamped[head.end() :] if head else hook + stamped
     ends = list(_BODY_END.finditer(stamped))
