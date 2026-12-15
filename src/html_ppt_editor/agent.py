@@ -378,7 +378,8 @@ class Agent:
         return True
 
     # ── tools ──
-    def tools(self, doc_id: str, turn: int) -> list:
+    def tools(self, doc_id: str, turn: int | Callable[[], int]) -> list:
+        """The document tools of one turn, or (turn: what says the turn now) of a conversation of many."""
         from claude_agent_sdk import tool
 
         store = self.store
@@ -446,7 +447,7 @@ class Agent:
                 return out, said_
 
             try:
-                meta, said, changed = await asyncio.to_thread(store.commit, doc_id, change, "ai", turn)
+                meta, said, changed = await asyncio.to_thread(store.commit, doc_id, change, "ai", turn() if callable(turn) else turn)
             except htmldoc.DocError as e:
                 return say(str(e), failed=True)
             if not changed:

@@ -16,18 +16,39 @@ uv run html-ppt-editor --port 9000 --data ./data --budget 3
 | `--budget` | `3` | 요청 하나에 쓸 Claude 비용 상한(달러) |
 | `--allow-host` | 없음 | 서버를 열 때 쓸 이름을 더합니다. 여러 번 줄 수 있습니다. |
 | `--ask-key` | 꺼짐 | 서버에 `ANTHROPIC_API_KEY`가 있어도 쓰지 않고, 사용자가 화면에 넣은 API 키로 Claude를 부릅니다. |
+| `--terminal` | 꺼짐 | 대화 칸 대신 Claude Code를 터미널 그대로 띄웁니다. [아래](#claude-code-터미널로-쓰기)를 보세요. |
 
 > [!WARNING]
 > `ANTHROPIC_API_KEY`를 설정한 서버를 `--ask-key` 없이 `--host 0.0.0.0`으로 열면, 그 주소에 닿는 누구나 그 키로 요청을 보낼 수 있습니다.
 
 ## API 키
 
-Claude는 Anthropic API 키로만 부릅니다. 키는 [Claude Console](https://platform.claude.com/settings/keys)에서 만듭니다.
+대화 칸은 Claude를 Anthropic API 키로만 부릅니다. 키는 [Claude Console](https://platform.claude.com/settings/keys)에서 만듭니다.
 
 - 서버에 `ANTHROPIC_API_KEY`가 있으면 그 키를 씁니다.
 - 없거나 `--ask-key`를 주면 편집 화면에 **API 키** 칸이 나오고, 각자 넣은 키를 씁니다.
 
 Claude 구독(Pro·Max 등) 로그인이나 `claude setup-token`으로 만든 토큰은 쓰지 않고, 화면에 넣어도 받지 않습니다. Anthropic은 다른 서비스가 구독 로그인 정보를 모으거나 대신 쓰는 것을 허용하지 않습니다([Claude Code 법적 안내](https://code.claude.com/docs/en/legal-and-compliance)).
+
+## Claude Code 터미널로 쓰기
+
+본인의 Claude 구독으로 쓰는 방법입니다. 대화 칸 자리에 Anthropic이 배포한 Claude Code가 수정 없이 그대로 뜨고, 거기에 본인 계정으로 로그인합니다. Docker가 필요하고 Linux와 macOS에서만 됩니다.
+
+```bash
+docker build -t hpe-claude docker/claude
+uv run html-ppt-editor --terminal
+```
+
+1. 문서를 열면 오른쪽에 터미널이 뜹니다. 처음 한 번 로그인 방식을 고르고, 나온 주소에서 로그인한 뒤 받은 코드를 붙여 넣습니다.
+2. 터미널에 고칠 내용을 적습니다. 미리보기에서 요소를 골라 두면 "이거"로 가리킬 수 있습니다.
+
+- 문서 도구 다섯 개, 되돌리기, 고친 기록은 대화 칸과 같습니다. `--budget`은 적용되지 않고 본인 구독의 사용량을 씁니다.
+- Claude Code는 네트워크가 없는 컨테이너에서 돕니다. Anthropic 주소로만 나갈 수 있고, 이 기계의 파일과 다른 서비스에는 닿지 않습니다.
+- 로그인 정보와 대화 기록은 Docker 볼륨 `hpe-room-me`에 남습니다. 이 기계의 관리자는 볼 수 있습니다. 터미널에서 `/logout`을 치면 로그인 정보가 지워집니다.
+- Claude Code는 문서마다 하나씩 뜨고, 화면을 닫은 뒤 30분이 지나면 꺼집니다. 다시 열면 대화가 이어집니다.
+
+> [!IMPORTANT]
+> 한 사람용입니다. 사람을 가리는 기능이 없어 여럿이 열면 한 사람의 로그인을 함께 쓰게 되므로, `127.0.0.1` 밖으로는 열리지 않게 막아 두었습니다. 다른 사람에게 Claude Code를 띄워 주는 서비스에는 Anthropic의 조건이 따릅니다([Claude Code 법적 안내](https://code.claude.com/docs/en/legal-and-compliance)).
 
 ## 받는 주소
 

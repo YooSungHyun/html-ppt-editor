@@ -26,12 +26,20 @@ def main(argv: list[str] | None = None) -> int:
         help="여럿이 쓰는 서버: ANTHROPIC_API_KEY 가 있어도 쓰지 않고, 쓰는 사람이 화면에 넣은 API 키로 Claude 를 부른다"
         "(ANTHROPIC_API_KEY 가 없으면 언제나 이렇게 한다)",
     )  # fmt: skip
+    parser.add_argument(
+        "--terminal", action="store_true",
+        help="한 사람용: 대화 칸 대신 Claude Code 를 터미널 그대로 띄운다(docker 필요, 이 컴퓨터에서만). 본인 Claude 계정으로 로그인한다",
+    )  # fmt: skip
     args = parser.parse_args(argv)
 
     try:
         loopback = ipaddress.ip_address(args.host).is_loopback
     except ValueError:
         loopback = args.host == "localhost"
+    if args.terminal and sys.platform == "win32":
+        parser.error("--terminal 은 Linux 나 macOS 에서만 쓸 수 있습니다.")
+    if args.terminal and not loopback:
+        parser.error("--terminal 은 아직 사람을 가리지 못합니다: 127.0.0.1 에서만 쓸 수 있습니다.")
     server_key = not args.ask_key and bool(os.environ.get("ANTHROPIC_API_KEY", "").strip())
     if not loopback and not server_key:
         print(
@@ -56,9 +64,11 @@ def main(argv: list[str] | None = None) -> int:
         )
     else:
         allowed = frozenset(LOOPBACK | {args.host.strip("[]").lower()} | {h.lower() for h in args.allow_host})
-    app = create_app(Path(args.data), budget_usd=args.budget, allowed_hosts=allowed, ask_key=args.ask_key)
+    app = create_app(Path(args.data), budget_usd=args.budget, allowed_hosts=allowed, ask_key=args.ask_key, terminal=args.terminal)
     print(f"HTML 대화형 편집기: http://{args.host}:{args.port}/  (데이터: {Path(args.data).resolve()})")
-    if not server_key:
+    if args.terminal:
+        print("Claude 는 편집 화면의 터미널(Claude Code)에서 본인 계정으로 씁니다.")
+    elif not server_key:
         print("Claude 요청에는 편집 화면에 넣은 Anthropic API 키를 씁니다(서버의 ANTHROPIC_API_KEY 는 쓰지 않거나 없음).")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0

@@ -183,7 +183,16 @@ body.editor { height: 100vh; display: flex; flex-direction: column; overflow: hi
 .ask-row select { font: inherit; font-size: 13px; padding: 5px 6px; border: 1px solid var(--rule); border-radius: var(--radius); background: #fff; max-width: 190px; }
 .ask-row .cost { font-size: 13px; color: var(--graphite); margin-right: auto; }
 
+/* Claude Code in the side panel (--terminal): wide enough for its lines; what happened to the document is below it */
+.work.with-terminal { grid-template-columns: minmax(0, 1fr) minmax(480px, 42vw); }
+.with-terminal .terminal { flex: 1 1 0; min-height: 220px; padding: 8px 0 8px 10px; background: #1b1f24; overflow: hidden; }
+.terminal .xterm-viewport, .terminal .xterm-scrollable-element { background-color: #1b1f24 !important; }
+.with-terminal .log { flex: 0 1 132px; min-height: 64px; padding: 10px 16px; gap: 5px; font-size: 13px; border-top: 1px solid var(--rule); }
+.with-terminal .picked { max-height: 45%; overflow-y: auto; flex-shrink: 0; }
+
 @media (max-width: 900px) {
+  .work.with-terminal { grid-template-columns: 1fr; }
+  .with-terminal .terminal { min-height: 60vh; }
   body.editor { height: auto; overflow: auto; }
   .work { grid-template-columns: 1fr; }
   .frame { min-height: 70vh; }

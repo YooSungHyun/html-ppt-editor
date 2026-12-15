@@ -14,7 +14,7 @@
   </div>
 </header>
 
-<div class="work">
+<div class="work{% if s.terminal %} with-terminal{% endif %}">
   <section class="stage" aria-label="문서">
     <div class="tabs" role="tablist" aria-label="보기">
       <button role="tab" class="tab" data-tab="edit" aria-selected="true" title="화면 그대로 고칩니다: 글을 누르면 그 자리에서 쓰고, 글이 아닌 곳을 누르면 그 요소를 고릅니다">편집</button>
@@ -84,8 +84,12 @@
   </section>
 
   <aside class="side" aria-label="Claude 와 대화">
+    {% if s.terminal %}
+    <div class="terminal" data-terminal aria-label="Claude Code 터미널"></div>
+    <p class="notice warn" data-terminal-note hidden>터미널 연결이 끊겨 다시 잇는 중입니다…</p>
+    {% endif %}
     <div class="log" data-log aria-live="polite">
-      <p class="hint" data-hint>무엇을 고칠지 말로 적어 보내세요. 예: "3번째 장 제목을 더 짧게", "모든 장의 배경을 남색으로". 미리보기에서 요소를 골라 두면 "이거"로 가리킬 수 있습니다.</p>
+      <p class="hint" data-hint>{% if s.terminal %}고친 기록이 여기에 남습니다. {% endif %}무엇을 고칠지 말로 적어 보내세요. 예: "3번째 장 제목을 더 짧게", "모든 장의 배경을 남색으로". 미리보기에서 요소를 골라 두면 "이거"로 가리킬 수 있습니다.</p>
     </div>
 
     <div class="picked" data-picked hidden>
@@ -150,8 +154,8 @@
       <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" data-image-file hidden>
     </div>
 
-    <form class="ask" data-ask>
-      {% if s.ask_key %}
+    <form class="ask" data-ask{% if s.terminal %} hidden{% endif %}>
+      {% if s.ask_key and not s.terminal %}
       <div class="key-row">
         <label for="api-key">API 키</label>
         <input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-api…" data-api-key>
@@ -184,4 +188,11 @@
 <script id="boot" type="application/json">{{ s|tojson }}</script>
 <script id="history" type="application/json">{{ events|tojson }}</script>
 <script src="/static/app.js"></script>
+{% if s.terminal %}
+<link rel="stylesheet" href="/static/xterm/xterm.css">
+<script src="/static/xterm/xterm.js"></script>
+<script src="/static/xterm/addon-fit.js"></script>
+<script src="/static/xterm/addon-web-links.js"></script>
+<script src="/static/terminal.js"></script>
+{% endif %}
 {% endblock %}

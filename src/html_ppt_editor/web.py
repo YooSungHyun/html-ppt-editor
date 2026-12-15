@@ -9,10 +9,11 @@ import asyncio
 import json
 import mimetypes
 import posixpath
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -37,14 +38,14 @@ HEARTBEAT = 15.0
 REPORT_MAX = 20
 
 
-def _host_name(request: Request) -> str:
+def _host_name(request: Request | WebSocket) -> str:
     host = request.headers.get("host", "")
     if host.startswith("["):  # [::1]:8000
         return host[1:].split("]", 1)[0].lower()
     return host.rsplit(":", 1)[0].lower() if host.count(":") == 1 else host.lower()
 
 
-def _same_origin(request: Request) -> bool:
+def _same_origin(request: Request | WebSocket) -> bool:
     origin = request.headers.get("origin")
     host = request.headers.get("host", "")
     if origin is None:  # browsers send Origin with every POST; without it, accept only a same-origin fetch
@@ -61,10 +62,12 @@ def create_app(
     check_wait: float | None = None,
     allowed_hosts: frozenset[str] | None = LOOPBACK,
     ask_key: bool = False,
+    terminal: bool | dict = False,
 ) -> FastAPI:
     """allowed_hosts: the names this server may be reached by (the Host header); None accepts any. Refusing other
     names keeps a web page that points its own domain at 127.0.0.1 (DNS rebinding) from using the editor.
-    ask_key: Claude is called with the API key each person puts in on the page, also when this server has its own."""
+    ask_key: Claude is called with the API key each person puts in on the page, also when this server has its own.
+    terminal: the side panel shows Claude Code itself instead of the editor's chat (terminal.py; a dict: its options)."""
     store = Store(data)
     store.recover()
     bus = Bus()
@@ -72,7 +75,21 @@ def create_app(
     agent = Agent(
         store, bus, node=node, client_factory=client_factory, budget_usd=budget_usd, ask_key=ask_key, **kw
     )
-    app = FastAPI(title="HTML 대화형 편집기", docs_url=None, redoc_url=None, openapi_url=None)
+    term = None
+    if terminal:
+        from html_ppt_editor.terminal import Terminal
+
+        term = Terminal(agent, **(terminal if isinstance(terminal, dict) else {}))
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        yield
+        if term:
+            await term.close()
+
+    app = FastAPI(
+        title="HTML 대화형 편집기", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
+    )
     app.state.store, app.state.agent, app.state.bus = store, agent, bus
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
@@ -128,6 +145,7 @@ def create_app(
             "steps": len(meta["hist"]) - 1, "chars": len(text),
             "missing": files.missing_assets(text, meta["main"], file_set),
             "frame": f"/docs/{doc_id}/view/{quote(meta['main'])}", "ask_key": agent.ask_key,
+            "terminal": term is not None,
         }  # fmt: skip
 
     # ── pages ──
@@ -499,13 +517,32 @@ def create_app(
         return {"status": store.get(doc_id)["status"]}
 
     @app.post("/docs/{doc_id}/delete")
-    def delete(doc_id: str):
-        agent.delete(doc_id)  # the document, and Claude's records of its conversations
+    async def delete(doc_id: str):
+        await asyncio.to_thread(agent.delete, doc_id)  # the document, and Claude's records of its conversations
+        if term:
+            await term.forget(doc_id)
         return {"deleted": doc_id}
 
     # ── chat ──
+    @app.websocket("/docs/{doc_id}/terminal")
+    async def terminal_page(socket: WebSocket, doc_id: str):
+        # (the middleware above sees no web sockets: the same two checks, here)
+        known = allowed_hosts is None or _host_name(socket) in allowed_hosts
+        if term is None or not known or not _same_origin(socket):
+            await socket.close(1008)
+            return
+        try:
+            store.get(doc_id)
+        except NotFound:
+            await socket.close(1008)
+            return
+        await socket.accept()
+        await term.page(socket, doc_id)
+
     @app.post("/docs/{doc_id}/send")
     async def send(doc_id: str, request: Request):
+        if term:
+            return fail("이 서버에서는 오른쪽 터미널의 Claude Code 에 요청합니다.")
         body = await request.json()
         picked = body.get("picked") if isinstance(body.get("picked"), dict) else None
         api_key = body.get("api_key") if isinstance(body.get("api_key"), str) else None

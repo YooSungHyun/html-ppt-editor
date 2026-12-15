@@ -128,7 +128,7 @@
         var p = line("user", e.text);
         var meta = document.createElement("span");
         meta.className = "meta";
-        meta.textContent = (e.picked ? "고른 요소 " + e.picked + ", " : "") + (e.model || "");
+        meta.textContent = [e.picked ? "고른 요소 " + e.picked : "", e.model].filter(Boolean).join(", ");
         p.appendChild(meta);
         break;
       }
@@ -1331,6 +1331,7 @@
       hideMenu();
       if (what === "props") return openProps();
       if (what === "ask") {
+        if (window.hpeEditor.ask) return window.hpeEditor.ask(); // (the terminal, where there is one)
         text.focus();
         if (!text.value) text.placeholder = "이것(<" + (picked ? picked.tag : "") + ">)을 어떻게 고칠까요?";
         return;
@@ -1450,6 +1451,8 @@
       form.requestSubmit();
     }
   });
+
+  window.hpeEditor = { base: base, flush: flush, flash: flash, picked: function () { return picked; } }; // (for terminal.js)
 
   // ── start ─────────────────────────────────────────────────────────
   replaying = true;

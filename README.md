@@ -53,6 +53,8 @@ Claude에게 요청하려면 [Claude Console](https://platform.claude.com/settin
 
 요청 비용은 그 키의 계정에 청구됩니다. 요청 하나의 상한은 3달러이고 `--budget`으로 바꿉니다.
 
+API 키 대신 본인 Claude 구독으로 쓰려면 [Claude Code 터미널](docs/deploy.md#claude-code-터미널로-쓰기)로 띄우세요.
+
 ## 사용법
 
 1. `.html` 파일을 올립니다. 그림과 스타일 파일이 따로 있으면 `.zip`으로 묶어 올립니다.
