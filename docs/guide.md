@@ -103,7 +103,9 @@ HTML만 올렸는데 문서가 `img/a.png` 같은 파일을 부르면 미리보�
 
 ## Claude에게 요청하기
 
-오른쪽 칸에 고칠 내용을 적어 보냅니다.
+![2번째 장에 지표를 더 넣어 달라고 요청한 뒤의 화면. 오른쪽에 Claude가 고친 곳과 답이 보인다](images/editor.png)
+
+오른쪽 칸에 고칠 내용을 적어 보냅니다. **API 키** 칸이 보이면 [Claude Console](https://platform.claude.com/settings/keys)에서 만든 Anthropic API 키를 먼저 넣으세요. 칸이 비어 있으면 요청 칸과 보내기 단추가 꺼집니다.
 
 - "3번째 장 제목을 더 짧게"
 - "모든 장의 배경을 남색으로"
