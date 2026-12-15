@@ -195,7 +195,7 @@
     running = on;
     var status = $("[data-status]");
     $("[data-stop]").hidden = !on;
-    $("[data-send]").disabled = on;
+    $("[data-send]").disabled = on || noToken();
     if (on) {
       status.hidden = false;
       status.className = "status";
@@ -1386,12 +1386,24 @@
     flush().then(function () { location.href = href; }).catch(function (err) { flash(err.message); });
   });
   $("[data-stop]").addEventListener("click", function () { post("/stop").catch(function (e) { flash(e.message); }); });
+  // a server for several people: with no token in, the request box and its button are off (the rest of the editor works)
+  function noToken() { return !!tokenBox && !tokenBox.value.trim(); }
+  var askHint = text.placeholder;
+  function tokenState() {
+    var off = noToken();
+    text.disabled = off;
+    text.placeholder = off ? "위 칸에 Claude 토큰을 넣으면 요청을 보낼 수 있습니다" : askHint;
+    $("[data-send]").disabled = off || running;
+    tokenBox.parentNode.classList.toggle("no-token", off);
+  }
   if (tokenBox) {
     try { tokenBox.value = localStorage.getItem(TOKEN_KEY) || ""; } catch (e) {}
-    tokenBox.addEventListener("change", function () {
+    tokenBox.addEventListener("input", function () {
       var v = tokenBox.value.trim();
       try { if (v) localStorage.setItem(TOKEN_KEY, v); else localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+      tokenState();
     });
+    tokenState();
   }
   form.addEventListener("submit", function (ev) {
     ev.preventDefault();

@@ -48,14 +48,19 @@ button:disabled { color: #a3a9b0; cursor: default; }
 .home-head h1 { font-size: 34px; margin: 0 0 10px; }
 .home-head p { max-width: 62ch; margin: 0 0 28px; color: var(--graphite); }
 .drop {
-  position: relative; display: flex; align-items: center; gap: 18px; padding: 22px 24px; margin-bottom: 14px;
-  background: var(--paper); border: 2px dashed #b9c1ca; border-radius: 10px; transition: border-color .15s, background .15s;
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+  min-height: 300px; padding: 44px 32px; margin-bottom: 14px; text-align: center;
+  background: var(--paper); border: 2px dashed #b9c1ca; border-radius: 12px; transition: border-color .15s, background .15s;
 }
+.drop:hover { border-color: #8f9aa6; }
 .drop.over { border-color: var(--blue); background: var(--blue-tint); }
 .drop input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.drop label { flex: 1; display: grid; gap: 2px; cursor: pointer; }
+.drop label { display: grid; justify-items: center; gap: 8px; cursor: pointer; }
+.drop label svg { width: 56px; height: 56px; color: #8f9aa6; margin-bottom: 4px; }
+.drop.over label svg { color: var(--blue); }
+.drop label strong { font-size: 19px; }
 .drop label span { color: var(--graphite); font-size: 14px; }
-.drop .primary { position: relative; z-index: 1; }
+.drop .primary { position: relative; z-index: 1; padding-left: 22px; padding-right: 22px; }
 .docs { margin-top: 40px; }
 .docs h2 { font-size: 18px; margin: 0 0 10px; }
 .docs table { width: 100%; border-collapse: collapse; background: var(--paper); border-radius: 10px; overflow: hidden; }
@@ -171,8 +176,10 @@ body.editor { height: 100vh; display: flex; flex-direction: column; overflow: hi
 .token-row label { color: var(--graphite); white-space: nowrap; }
 .token-row input { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--rule); border-radius: var(--radius); }
 .token-row input:focus { border-color: var(--blue); outline: none; box-shadow: 0 0 0 3px var(--blue-tint); }
+.token-row.no-token input { border-color: var(--amber, #c9a227); background: var(--amber-tint); }
 .token-help { margin: -4px 0 0; font-size: 12px; color: var(--graphite); line-height: 1.45; }
 .token-help code { font-size: 11.5px; }
+.ask textarea:disabled { background: #f1f3f5; color: var(--graphite); cursor: not-allowed; }
 .ask-row select { font: inherit; font-size: 13px; padding: 5px 6px; border: 1px solid var(--rule); border-radius: var(--radius); background: #fff; max-width: 190px; }
 .ask-row .cost { font-size: 13px; color: var(--graphite); margin-right: auto; }
 
