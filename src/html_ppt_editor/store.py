@@ -157,6 +157,11 @@ class Store:
         return int(meta["hist"][meta["head"]]["n"])
 
     @staticmethod
+    def has_version(meta: dict, n: int) -> bool:
+        """Is n a version the document has now (undo and redo included)? Versions a new change dropped are not."""
+        return any(h["n"] == n for h in meta["hist"])
+
+    @staticmethod
     def can(meta: dict) -> dict[str, bool]:
         return {"undo": meta["head"] > 0, "redo": meta["head"] < len(meta["hist"]) - 1}
 

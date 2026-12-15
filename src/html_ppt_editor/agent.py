@@ -254,6 +254,20 @@ class Agent:
         self.bus.publish(doc_id, event)
         return event
 
+    def log_version(self, doc_id: str, meta: dict, by: str, **more) -> dict:
+        """Tell the screens that the document is at another version (a new one, or the head moved by undo/redo)."""
+        return self.log(
+            doc_id,
+            {
+                "type": "version",
+                "v": self.store.version(meta),
+                "by": by,
+                "what": meta["hist"][meta["head"]]["what"],
+                "can": self.store.can(meta),
+                **more,
+            },
+        )
+
     def screen_open(self, doc_id: str) -> bool:
         return self.bus.watching(doc_id) > 0
 
@@ -439,19 +453,9 @@ class Agent:
                 return say(str(e), failed=True)
             if not changed:
                 return say("바뀐 것이 없습니다(old 와 new 가 같습니다).")
-            v = store.version(meta)
-            self.log(
-                doc_id,
-                {
-                    "type": "version",
-                    "v": v,
-                    "by": "ai",
-                    "what": meta["hist"][meta["head"]]["what"],
-                    "can": store.can(meta),
-                    "diff": htmldoc.line_diff(seen["before"], seen["after"]),  # for 바뀐 곳 보기
-                },
-            )
-            return say("\n".join([*said, f"(지금 판 {v})"]))
+            # (the diff: for 바뀐 곳 보기)
+            self.log_version(doc_id, meta, "ai", diff=htmldoc.line_diff(seen["before"], seen["after"]))
+            return say("\n".join([*said, f"(지금 판 {store.version(meta)})"]))
 
         @tool("html_check", CHECK_DESC, {"type": "object", "properties": {}})
         async def html_check(args):

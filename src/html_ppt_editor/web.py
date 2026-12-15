@@ -83,12 +83,26 @@ def create_app(
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         return response
 
-    @app.exception_handler(NotFound)
-    async def not_found(request: Request, exc: NotFound):
-        return JSONResponse({"error": str(exc)}, status_code=404)
-
     def fail(message: str, status: int = 400) -> JSONResponse:
         return JSONResponse({"error": message}, status_code=status)
+
+    def refused(status: int):
+        async def handler(request: Request, exc: Exception):
+            return fail(str(exc), status)
+
+        return handler
+
+    # what the engine, the store and the agent refuse, as the page is told (the most specific class wins)
+    for kind, status in (
+        (NotFound, 404),
+        (htmldoc.StaleError, 409),  # the document changed under the edit
+        (Busy, 409),  # a Claude turn is running
+        (htmldoc.DocError, 400),
+        (files.UploadError, 400),
+        (StoreError, 400),
+        (AgentError, 400),
+    ):
+        app.add_exception_handler(kind, refused(status))
 
     def state(doc_id: str) -> dict:
         meta = store.get(doc_id)
@@ -107,51 +121,34 @@ def create_app(
             "frame": f"/docs/{doc_id}/view/{quote(meta['main'])}", "ask_token": ask_token,
         }  # fmt: skip
 
-    def publish_version(doc_id: str, meta: dict, by: str) -> None:
-        v = store.version(meta)
-        event = store.append_event(
-            doc_id,
-            {
-                "type": "version",
-                "v": v,
-                "by": by,
-                "what": meta["hist"][meta["head"]]["what"],
-                "can": store.can(meta),
-            },
-        )
-        bus.publish(doc_id, event)
-
-    def log(doc_id: str, event: dict) -> dict:
-        event = store.append_event(doc_id, event)
-        bus.publish(doc_id, event)
-        return event
-
     # ── pages ──
+    def home(request: Request, error: str = "", status: int = 200):
+        return templates.TemplateResponse(
+            request,
+            "index.html",
+            {"docs": store.listing(), "error": error, "files": files},
+            status_code=status,
+        )
+
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request, error: str = ""):
-        return templates.TemplateResponse(
-            request, "index.html", {"docs": store.listing(), "error": error, "files": files}
-        )
+        return home(request, error)
 
     @app.post("/docs")
     async def upload(request: Request, file: UploadFile = File(...)):
         data = await file.read(files.ZIP_MAX + 1)
+        wants_json = "application/json" in request.headers.get("accept", "")  # the page's drop, not its form
         try:
             up = files.read_upload(file.filename or "", data)
         except files.UploadError as e:
-            if "application/json" in request.headers.get("accept", ""):
-                return fail(str(e))
-            return templates.TemplateResponse(
-                request,
-                "index.html",
-                {"docs": store.listing(), "error": str(e), "files": files},
-                status_code=400,
-            )
+            if wants_json:
+                raise
+            return home(request, str(e), 400)
         meta = store.create(
             name=up.name, kind=up.kind, main=up.main, encoding=up.encoding, bom=up.bom, text=up.text,
             original=up.original, files=up.files, model=DEFAULT_MODEL,
         )  # fmt: skip
-        if "application/json" in request.headers.get("accept", ""):
+        if wants_json:
             return {"id": meta["id"], "url": f"/docs/{meta['id']}"}
         return RedirectResponse(f"/docs/{meta['id']}", status_code=303)
 
@@ -186,23 +183,39 @@ def create_app(
         return Response(target.read_bytes(), media_type=mime, headers=headers)
 
     # ── changes by hand ──
-    def human_change(doc_id: str, change, what_event: dict | None = None):
-        try:
-            meta, said, changed = store.commit(doc_id, change, "user")
-        except htmldoc.StaleError as e:
-            return None, fail(str(e), 409)
-        except (htmldoc.DocError, files.UploadError) as e:
-            return None, fail(str(e))
+    def human_change(doc_id: str, change) -> tuple[dict, bool]:
+        """Commit change(text) -> (new text, what was done) as the person's → (meta, changed?). What the engine
+        refuses is raised and answered by the table above."""
+        meta, said, changed = store.commit(doc_id, change, "user")
         if changed:
-            log(doc_id, {"type": "edit", "by": "사람", "what": " · ".join(said)})
-            publish_version(doc_id, meta, "user")
-        return (meta, changed), None
+            agent.log(doc_id, {"type": "edit", "by": "사람", "what": " · ".join(said)})
+            agent.log_version(doc_id, meta, "user")
+        return meta, changed
+
+    def picking_change(doc_id: str, edit) -> tuple[dict, bool, object]:
+        """A change whose engine call also says which element to pick afterwards:
+        edit(text) -> (new text, what was done, the element to pick) → (meta, changed?, the element to pick)."""
+        got: dict = {}
+
+        def change(text: str):
+            out, did, got["select"] = edit(text)
+            return out, [did] if did else []
+
+        meta, changed = human_change(doc_id, change)
+        return meta, changed, got.get("select")
+
+    def keep_file(doc_id: str, file_path: str | None, data: bytes) -> None:
+        """A picture put in by hand, next to a zip's document — written under the lock, with the version that uses it."""
+        if file_path:
+            target = store.files_dir(doc_id) / file_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
 
     # ── the same element in the current version (the preview may be drawn from an older one) ──
     @app.get("/docs/{doc_id}/locate")
     def locate(doc_id: str, v: int, k: int, key: str):
         meta = store.get(doc_id)
-        if not any(h["n"] == v for h in meta["hist"]):
+        if not store.has_version(meta, v):
             return {"found": False}
         try:
             old = store.version_text(doc_id, v)
@@ -248,12 +261,9 @@ def create_app(
                 return text, []
             return out, ["HTML 소스에서 " + ", ".join(said)[:200]] if said else []
 
-        done, error = human_change(doc_id, change)
-        if error:
-            return error
+        meta, changed = human_change(doc_id, change)
         if warned:
             return JSONResponse({"warn": warned["text"]}, status_code=409)
-        meta, changed = done
         return {"changed": changed, "v": store.version(meta)}
 
     @app.post("/docs/{doc_id}/patch")
@@ -272,10 +282,7 @@ def create_app(
             was, now = htmldoc.plain(old, 50), htmldoc.plain(after, 50)
             return out, [f"<{frag.tag}> '{was}' → '{now}'" + (" (꾸밈만 바뀜)" if was == now else "")]
 
-        done, error = human_change(doc_id, change)
-        if error:
-            return error
-        meta, changed = done
+        meta, changed = human_change(doc_id, change)
         result = {"changed": changed, "v": store.version(meta)}
         k = body.get("k")
         if isinstance(k, int) and changed:  # the picked element (typed into): same place, new fingerprint
@@ -330,10 +337,7 @@ def create_app(
                 parts.append(f"문단 형식 <{tag}>")
             return out, [f"<{e.tag}> " + ", ".join(parts or ["꾸밈만 바뀜"])]
 
-        done, error = human_change(doc_id, change)
-        if error:
-            return error
-        meta, changed = done
+        meta, changed = human_change(doc_id, change)
         return {"changed": changed, "v": store.version(meta), "prev": got["prev"], "block": written(got["w"])}
 
     @app.post("/docs/{doc_id}/split")
@@ -356,10 +360,7 @@ def create_app(
             got["h"], got["t"] = h, t
             return out, [f"<{e.tag}> 문단 나눔: '{htmldoc.plain(h.src, 30)}' | '{htmldoc.plain(t.src, 30)}'"]
 
-        done, error = human_change(doc_id, change)
-        if error:
-            return error
-        meta, _ = done
+        meta, _ = human_change(doc_id, change)
         return {
             "v": store.version(meta),
             "prev": got["prev"],
@@ -382,10 +383,7 @@ def create_app(
             got["w"] = w
             return out, [f"<{e.tag}> 앞 문단에 이음: '{htmldoc.plain(w.src, 40)}'"]
 
-        done, error = human_change(doc_id, change)
-        if error:
-            return error
-        meta, _ = done
+        meta, _ = human_change(doc_id, change)
         return {"v": store.version(meta), "prev": got["prev"], "block": written(got["w"])}
 
     @app.post("/docs/{doc_id}/props")
@@ -407,18 +405,10 @@ def create_app(
             return fail("속성이 올바르지 않습니다.")
         if not all(isinstance(v, str | None) for v in [*style.values(), *attrs.values(), tag, link]):
             return fail("속성 값이 올바르지 않습니다.")
-        got: dict = {}
-
-        def change(text: str):
-            out, did, select = htmldoc.set_props(text, k, key, style, attrs, tag or None, link)
-            got["select"] = select
-            return out, [did] if did else []
-
-        done, error = human_change(doc_id, change)
-        if error:
-            return error
-        meta, changed = done
-        return {"changed": changed, "v": store.version(meta), "select": got.get("select")}
+        meta, changed, select = picking_change(
+            doc_id, lambda text: htmldoc.set_props(text, k, key, style, attrs, tag or None, link)
+        )
+        return {"changed": changed, "v": store.version(meta), "select": select}
 
     @app.post("/docs/{doc_id}/insert")
     async def insert(doc_id: str, request: Request):
@@ -429,18 +419,10 @@ def create_app(
             return fail("넣을 것이 올바르지 않습니다.")
         if not isinstance(rows, int) or not isinstance(cols, int):
             return fail("표의 행과 열은 수로 적어 주세요.")
-        got: dict = {}
-
-        def change(text: str):
-            out, did, select = htmldoc.insert_after(text, k, key, what, rows, cols)
-            got["select"] = select
-            return out, [did]
-
-        done, error = human_change(doc_id, change)
-        if error:
-            return error
-        meta, _ = done
-        return {"v": store.version(meta), "select": got.get("select")}
+        meta, _, select = picking_change(
+            doc_id, lambda text: htmldoc.insert_after(text, k, key, what, rows, cols)
+        )
+        return {"v": store.version(meta), "select": select}
 
     @app.post("/docs/{doc_id}/table")
     async def table(doc_id: str, request: Request):
@@ -448,18 +430,8 @@ def create_app(
         k, key, op = body.get("k"), body.get("key"), body.get("op")
         if not isinstance(k, int) or not isinstance(key, str) or op not in htmldoc.TABLE_OPS:
             return fail("표 연산이 올바르지 않습니다.")
-        got: dict = {}
-
-        def change(text: str):
-            out, did, select = htmldoc.table_op(text, k, key, op)
-            got["select"] = select
-            return out, [did]
-
-        done, error = human_change(doc_id, change)
-        if error:
-            return error
-        meta, _ = done
-        return {"v": store.version(meta), "select": got.get("select")}
+        meta, _, select = picking_change(doc_id, lambda text: htmldoc.table_op(text, k, key, op))
+        return {"v": store.version(meta), "select": select}
 
     @app.post("/docs/{doc_id}/element")
     async def element_op(doc_id: str, request: Request):
@@ -467,76 +439,41 @@ def create_app(
         k, key, op = body.get("k"), body.get("key"), body.get("op")
         if not isinstance(k, int) or not isinstance(key, str) or op not in htmldoc.ELEMENT_OPS:
             return fail("요소 연산이 올바르지 않습니다.")
-        picked: dict = {}
-
-        def change(text: str):
-            out, did, select = htmldoc.apply_element(text, k, key, op)
-            picked["select"] = select
-            return out, [did]
-
-        done, error = human_change(doc_id, change)
-        if error:
-            return error
-        meta, _ = done
-        return {"v": store.version(meta), "select": picked.get("select")}
+        meta, _, select = picking_change(doc_id, lambda text: htmldoc.apply_element(text, k, key, op))
+        return {"v": store.version(meta), "select": select}
 
     @app.post("/docs/{doc_id}/image")
     async def swap_image(doc_id: str, k: int = Form(...), key: str = Form(...), file: UploadFile = File(...)):
         data = await file.read(files.IMAGE_MAX + 1)
-        meta = store.get(doc_id)
-        try:
-            address, file_path = files.image_address(meta, data)
-        except files.UploadError as e:
-            return fail(str(e))
+        address, file_path = files.image_address(store.get(doc_id), data)
 
         def change(text: str):
             out, did = htmldoc.set_image_src(text, k, key, address)
-            if file_path:  # the file goes in under the lock, together with the version that uses it
-                target = store.files_dir(doc_id) / file_path
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(data)
+            keep_file(doc_id, file_path, data)
             return out, [did]
 
-        done, error = human_change(doc_id, change)
-        if error:
-            return error
-        return {"v": store.version(done[0])}
+        meta, _ = human_change(doc_id, change)
+        return {"v": store.version(meta)}
 
     @app.post("/docs/{doc_id}/insert-image")
     async def insert_image(
         doc_id: str, k: int = Form(...), key: str = Form(...), file: UploadFile = File(...)
     ):
         data = await file.read(files.IMAGE_MAX + 1)
-        meta = store.get(doc_id)
-        try:
-            address, file_path = files.image_address(meta, data)
-        except files.UploadError as e:
-            return fail(str(e))
-        picked: dict = {}
+        address, file_path = files.image_address(store.get(doc_id), data)
 
-        def change(text: str):
-            out, did, select = htmldoc.insert_image_after(text, k, key, address)
-            picked["select"] = select
-            if file_path:  # the file goes in under the lock, together with the version that uses it
-                target = store.files_dir(doc_id) / file_path
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(data)
-            return out, [did]
+        def edit(text: str):
+            out = htmldoc.insert_image_after(text, k, key, address)
+            keep_file(doc_id, file_path, data)
+            return out
 
-        done, error = human_change(doc_id, change)
-        if error:
-            return error
-        return {"v": store.version(done[0]), "select": picked.get("select")}
+        meta, _, select = picking_change(doc_id, edit)
+        return {"v": store.version(meta), "select": select}
 
     def move(doc_id: str, kind: str):
-        try:
-            meta = store.move(doc_id, kind)
-        except Busy as e:
-            return fail(str(e), 409)
-        except StoreError as e:
-            return fail(str(e))
+        meta = store.move(doc_id, kind)
         bus.publish(doc_id, store.events(doc_id)[-1])
-        publish_version(doc_id, meta, kind)
+        agent.log_version(doc_id, meta, kind)
         return {"v": store.version(meta), "can": store.can(meta)}
 
     @app.post("/docs/{doc_id}/undo")
@@ -554,10 +491,7 @@ def create_app(
 
     @app.post("/docs/{doc_id}/delete")
     def delete(doc_id: str):
-        try:
-            agent.delete(doc_id)  # the document, and Claude's records of its conversations
-        except Busy as e:
-            return fail(str(e), 409)
+        agent.delete(doc_id)  # the document, and Claude's records of its conversations
         return {"deleted": doc_id}
 
     # ── chat ──
@@ -565,15 +499,10 @@ def create_app(
     async def send(doc_id: str, request: Request):
         body = await request.json()
         picked = body.get("picked") if isinstance(body.get("picked"), dict) else None
-        try:
-            token = body.get("token") if isinstance(body.get("token"), str) else None
-            event = await agent.send(
-                doc_id, str(body.get("text") or ""), model=body.get("model"), picked=picked, token=token
-            )
-        except Busy as e:
-            return fail(str(e), 409)
-        except AgentError as e:
-            return fail(str(e))
+        token = body.get("token") if isinstance(body.get("token"), str) else None
+        event = await agent.send(
+            doc_id, str(body.get("text") or ""), model=body.get("model"), picked=picked, token=token
+        )
         return {"event": event}
 
     @app.post("/docs/{doc_id}/report")
@@ -649,7 +578,7 @@ def create_app(
         meta = store.get(doc_id)
         text = (
             store.version_text(doc_id, v)
-            if v is not None and any(h["n"] == v for h in meta["hist"])
+            if v is not None and store.has_version(meta, v)
             else store.current(doc_id, meta)
         )
         name, mime, data = files.download(meta, text, store.files_dir(doc_id))
