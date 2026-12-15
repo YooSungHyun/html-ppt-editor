@@ -22,6 +22,15 @@ from html_ppt_editor.agent import DEFAULT_MODEL, MODELS, Agent, AgentError, Bus
 from html_ppt_editor.store import Busy, NotFound, Store, StoreError
 
 HERE = Path(__file__).parent
+# every answer says nosniff, so a script or a style must come as one: on Windows these types are read from the registry,
+# where another program may have changed them
+for _mime, _ext in (
+    ("text/javascript", ".js"),
+    ("text/javascript", ".mjs"),
+    ("text/css", ".css"),
+    ("image/svg+xml", ".svg"),
+):
+    mimetypes.add_type(_mime, _ext)
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 HEARTBEAT = 15.0

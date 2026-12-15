@@ -375,6 +375,11 @@ def test_a_server_with_a_key_of_its_own_shows_no_key_field(client):
     assert "data-api-key" not in client.get(f"/docs/{doc}").text
 
 
+def test_scripts_and_styles_are_sent_as_what_they_are(client):
+    for name, kind in (("app.js", "text/javascript"), ("style.css", "text/css")):  # (nosniff: else they do not run)
+        assert client.get(f"/static/{name}").headers["content-type"].startswith(kind)
+
+
 def test_a_hostile_file_name_is_escaped(client):
     doc = _upload(client, "</script><script>alert(1)</script>.html")
     page = client.get(f"/docs/{doc}").text

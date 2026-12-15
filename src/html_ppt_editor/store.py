@@ -14,15 +14,21 @@ head back one step (one step = one edit by the person, or every edit Claude made
 versions after it for redo, until a new change is made.
 """
 
-import fcntl
 import json
 import re
 import secrets
 import shutil
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
 
 DOC_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")
 WHAT_MAX = 300
@@ -45,11 +51,43 @@ def now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+def _lock(handle) -> None:
+    """Wait for the file's lock. Windows has no flock: there its first byte is locked, and waiting is trying again."""
+    if fcntl:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        return
+    while True:
+        handle.seek(0)
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            return
+        except OSError:
+            time.sleep(0.02)
+
+
+def _unlock(handle) -> None:
+    if fcntl:
+        fcntl.flock(handle, fcntl.LOCK_UN)
+        return
+    handle.seek(0)
+    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def _when_free[T](do: Callable[[], T]) -> T:
+    """Windows refuses to replace, read or delete a file at the moment another thread has it open: try for a second."""
+    for _ in range(0 if fcntl else 50):
+        try:
+            return do()
+        except PermissionError:
+            time.sleep(0.02)
+    return do()
+
+
 def _write(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes(data)
-    tmp.replace(path)
+    _when_free(lambda: tmp.replace(path))
 
 
 class Store:
@@ -73,15 +111,16 @@ class Store:
     @contextmanager
     def locked(self, doc_id: str) -> Iterator[None]:
         with open(self.dir(doc_id) / "lock", "a+b") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
+            _lock(handle)
             try:
                 yield
             finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+                _unlock(handle)
 
     # ── meta ──
     def get(self, doc_id: str) -> dict:
-        return json.loads((self.dir(doc_id) / "meta.json").read_text(encoding="utf-8"))
+        path = self.dir(doc_id) / "meta.json"
+        return json.loads(_when_free(lambda: path.read_text(encoding="utf-8")))
 
     def _save(self, meta: dict) -> dict:
         meta["updated_at"] = now()
@@ -141,7 +180,8 @@ class Store:
         meta = self.get(doc_id)
         if meta["status"] in ACTIVE:
             raise Busy("Claude 가 고치는 중입니다 — 멈춘 뒤에 지워 주세요.")
-        shutil.rmtree(self.dir(doc_id))
+        path = self.dir(doc_id)
+        _when_free(lambda: shutil.rmtree(path))
 
     # ── the document text ──
     def version_text(self, doc_id: str, n: int) -> str:

@@ -1413,7 +1413,9 @@ def script_errors(before: str, after: str, node: str | None) -> tuple[bool, list
     for body, module in changed:
         cmd = [node, *(["--input-type=module"] if module else []), "--check", "-"]
         try:
-            done = subprocess.run(cmd, input=body, capture_output=True, text=True, timeout=15, check=False)
+            done = subprocess.run(
+                cmd, input=body, capture_output=True, encoding="utf-8", errors="replace", timeout=15, check=False
+            )
         except (OSError, subprocess.TimeoutExpired):
             return False, []
         if done.returncode != 0:

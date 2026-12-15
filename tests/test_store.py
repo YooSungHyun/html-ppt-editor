@@ -1,7 +1,10 @@
+import os
 import threading
+from pathlib import Path
 
 import pytest
 
+from html_ppt_editor import store as store_module
 from html_ppt_editor.store import Busy, NotFound, Store, StoreError
 
 TEXT = "<!doctype html><body><h1>제목</h1><p>본문</p></body>\r\n"
@@ -143,3 +146,56 @@ def test_unknown_or_malformed_ids_are_not_found(tmp_path):
     for bad in ["../etc", "20260101-000000-zzzzzz", "", "20260101-000000-abcdef"]:
         with pytest.raises(NotFound):
             store.get(bad)
+
+
+class _Msvcrt:
+    """Windows' msvcrt.locking, as far as the store uses it: one open file at a time holds a file's first byte."""
+
+    LK_UNLCK, LK_NBLCK = 0, 2
+
+    def __init__(self):
+        self.held, self.guard, self.refused = {}, threading.Lock(), 0
+
+    def locking(self, fd, mode, size):
+        assert size == 1 and os.lseek(fd, 0, os.SEEK_CUR) == 0
+        file = os.fstat(fd).st_ino
+        with self.guard:
+            if mode == self.LK_UNLCK:
+                assert self.held.pop(file) == fd
+            elif file in self.held:
+                self.refused += 1
+                raise PermissionError(13, "Permission denied")
+            else:
+                self.held[file] = fd
+
+
+def test_on_windows_edits_at_once_all_land_and_a_busy_file_is_tried_again(tmp_path, monkeypatch):
+    windows = _Msvcrt()
+    monkeypatch.setattr(store_module, "fcntl", None)
+    monkeypatch.setattr(store_module, "msvcrt", windows, raising=False)
+    replace, busy = Path.replace, iter([True, False, True, True] + [False] * 1000)
+
+    def sometimes_busy(self, target):
+        if next(busy):
+            raise PermissionError(5, "Access is denied")
+        return replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", sometimes_busy)
+    store, doc = _doc(tmp_path)
+
+    def add(name):
+        for i in range(5):
+            store.commit(
+                doc, lambda t, i=i: (t.replace("</body>", f"<i>{name}{i}</i></body>"), ["더함"]), by="user"
+            )
+
+    threads = [threading.Thread(target=add, args=(n,)) for n in "abcd"]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    text = store.current(doc)
+    assert all(f"<i>{n}{i}</i>" in text for n in "abcd" for i in range(5)) and text.endswith("\r\n")
+    assert windows.held == {} and windows.refused > 0  # (they did wait for each other)
+    store.delete(doc)
+    assert store.listing() == []
