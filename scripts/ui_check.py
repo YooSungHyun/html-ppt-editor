@@ -2198,6 +2198,33 @@ def main() -> int:
             )
             page.screenshot(path=str(out / "PR-presenting.png"))
 
+            # the second title is still picked (its text closed with Esc): Backspace, Enter and Space are the deck's
+            # keys too (back, on, on) and must not turn it while something is picked; with nothing picked they do
+            def pres_pick():
+                return view().evaluate(
+                    """() => ({ slide: [...document.querySelectorAll('.slide')].findIndex(s => s.classList.contains('on')),
+                    picked: (document.querySelector('.hpe-sel') || {}).id || null })"""
+                )
+
+            held = [pres_pick()]
+            for key in ("Backspace", "Enter", "Space", "Shift+Space"):
+                page.keyboard.press(key)
+                page.wait_for_timeout(250)
+                held.append(pres_pick())
+            page.keyboard.press("Escape")  # nothing picked
+            page.wait_for_timeout(200)
+            page.keyboard.press("Backspace")
+            page.wait_for_timeout(300)
+            freed = pres_pick()
+            check(
+                "편집: with an element picked, Backspace, Enter and Space do not reach a deck that turns on them; "
+                "with nothing picked they do",
+                all(h == {"slide": 1, "picked": "d2"} for h in held)
+                and freed == {"slide": 0, "picked": None}
+                and source(doc_pr) == got,
+                f"{held} then {freed}",
+            )
+
             # a deck whose slides not shown are only faded out (opacity 0, no visibility:hidden) and lie over the one
             # shown: a click opens the text that can be seen, with the caret where it was clicked
             fade_html = (

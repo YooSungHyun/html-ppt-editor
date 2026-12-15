@@ -1060,6 +1060,10 @@
       true
     );
   });
+  function ownField(t) {
+    // a field of the document itself that has the keyboard (reached with Tab): what is typed there is the field's
+    return !!t && t.nodeType === 1 && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
+  }
   function undoKey(ev) {
     if (!(ev.ctrlKey || ev.metaKey) || ev.altKey) return null;
     var k = (ev.key || "").toLowerCase();
@@ -1139,6 +1143,13 @@
         ev.stopPropagation();
         var by = ev.shiftKey ? 10 : 1;
         nudgeBy(arrow[0] * by, arrow[1] * by);
+        return;
+      }
+      if (selected && (ev.key === "Backspace" || ev.key === "Enter" || ev.key === " ") && !ownField(ev.target)) {
+        // with an element picked nothing is being typed: the other keys a deck turns on (Backspace back, Enter and
+        // Space on) stay here, so reaching for one does not take the slide away from under what is picked
+        ev.preventDefault();
+        ev.stopPropagation();
         return;
       }
       var u2 = undoKey(ev);
