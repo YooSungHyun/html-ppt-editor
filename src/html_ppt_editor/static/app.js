@@ -24,6 +24,7 @@
   var reselectType = false; // ... and open it for typing (a new paragraph, the first cell of a new table)
   var reselectAt = null; // ... at this place in it (where the person clicked), and by number if it changed meanwhile
   var reopening = false; // the preview asked to draw the waiting version and open a text in it: the page finds it first
+  var replaying = false; // the record of what happened before is being read back (at load): nothing in it is news
   var reopenSeq = 0; // the last text the person clicked wins over an earlier one still being looked for
   var redrawing = false; // a newer version is being drawn in the preview's place
   var aheadSent = null; // what the box held when the preview was asked to take the focus
@@ -254,7 +255,9 @@
       else foreign = true;
     }
     if (sourceDoneV != null && v !== sourceDoneV) sourceDone = sourceDoneV = null;
-    if (v !== frameV && !hold && !reopening) redraw(false); // while the person is typing, it is drawn when the text closes
+    // (while the person is typing, it is drawn when the text closes; the record read back at load draws nothing —
+    // the page came with the current version, and each past version used to start the first preview over again)
+    if (v !== frameV && !hold && !reopening && !replaying) redraw(false);
     showWaiting();
   }
   function setLabel(v, bump) {
@@ -580,6 +583,22 @@
   // ── saving what is being typed before anything else ──────────────
   // The preview keeps a text open while the person uses the toolbar or the chat; before the page does anything
   // with the document (download, send, tabs, undo, an operation) it asks the preview to save and waits for it.
+  // A wait for the preview never hangs the page on one that does not answer: after 15 s it goes on — that one wait
+  // only (a timer left by an earlier wait does not let a later one go).
+  function waitIn(list) {
+    return new Promise(function (resolve) {
+      var timer = setTimeout(function () {
+        var i = list.indexOf(done);
+        if (i >= 0) list.splice(i, 1);
+        resolve();
+      }, 15000);
+      function done() {
+        clearTimeout(timer);
+        resolve();
+      }
+      list.push(done);
+    });
+  }
   var waiters = [];
   function flushed() {
     var w = waiters;
@@ -588,11 +607,9 @@
   }
   function flushTyping() {
     if (!dirty && !frameOpen) return Promise.resolve();
-    return new Promise(function (resolve) {
-      waiters.push(resolve);
-      toFrame({ kind: "flush" });
-      setTimeout(flushed, 15000); // never hang the page on a preview that does not answer
-    });
+    var saved = waitIn(waiters);
+    toFrame({ kind: "flush" });
+    return saved;
   }
   // An action on an element names it by its number and fingerprint in the version the preview was drawn from. If
   // the server has a newer version (typing saved since, Claude), the preview is drawn again first and the element the
@@ -605,15 +622,13 @@
   }
   function ensureDrawn() {
     if (frameDrawnV === latestV && !dirty) return Promise.resolve();
-    return new Promise(function (resolve) {
-      drawWaiters.push(resolve);
-      if (picked) {
-        reselect = picked.k;
-        reselectKey = foreign ? picked.key : null; // moved by others: found by its fingerprint, or not at all
-      }
-      redraw(false);
-      setTimeout(drawn, 15000);
-    });
+    var shown = waitIn(drawWaiters);
+    if (picked) {
+      reselect = picked.k;
+      reselectKey = foreign ? picked.key : null; // moved by others: found by its fingerprint, or not at all
+    }
+    redraw(false);
+    return shown;
   }
   function flush(forElement) {
     // before anything that touches or takes the document: save what is typed in the preview, and apply what was
@@ -758,7 +773,7 @@
     aheadBox.value = "";
     aheadFirst = 0;
     aheadBox.focus({ preventScroll: true });
-    typeAhead = { box: aheadBox, until: Date.now() + 10000 };
+    typeAhead = { until: Date.now() + 10000 };
     toolbarOn();
     clearTimeout(aheadTimer);
     aheadTimer = setTimeout(function () {
@@ -809,7 +824,6 @@
   function showToolbar() {
     toolbar.hidden = tab !== "edit";
     toolbarOn();
-    toolbar.classList.toggle("on", frameOpen);
     if (!frameOpen) {
       tbNote.textContent = tbNoteText;
       toolbar.querySelectorAll("[aria-pressed]").forEach(function (b) { b.setAttribute("aria-pressed", "false"); });
@@ -919,9 +933,8 @@
   });
   // ── slides: 이전 장 · n / N · 다음 장 (a deck's slides, the outline's units) ──
   var slidesBar = $("[data-slides]");
-  var unitNow = 0, unitsOf = 0;
+  var unitsOf = 0;
   function showUnit(n, of) {
-    unitNow = n;
     unitsOf = of;
     slidesBar.hidden = of < 2 || tab === "html";
     $("[data-slide-at]").textContent = n ? n + " / " + of : "– / " + of;
@@ -959,8 +972,8 @@
       .then(function () { return post("/props", { k: el.k, key: el.key, style: style }); })
       .then(function (d) {
         if (typeof d.v === "number") mine[d.v] = true;
-        reselect = d.select;
-        if (!d.changed) setOpsBusy(false);
+        if (d.changed) reselect = d.select;
+        else setOpsBusy(false);
       })
       .catch(function (err) {
         setOpsBusy(false);
@@ -1122,7 +1135,6 @@
         $("[data-image-file]").click();
         return;
       }
-      var target = picked;
       setOpsBusy(true); // until the next version is drawn and tells which element is picked there
       flushFor(pickSeq)
         .then(function () { return post("/element", { k: picked.k, key: picked.key, op: op }); })
@@ -1292,8 +1304,8 @@
       .then(function (d) {
         if (typeof d.v === "number") mine[d.v] = true;
         propsBox.hidden = true;
-        reselect = d.select;
-        if (!d.changed) setOpsBusy(false);
+        if (d.changed) reselect = d.select;
+        else setOpsBusy(false);
       })
       .catch(function (err) { setOpsBusy(false); flash(err.message); });
   });
@@ -1433,7 +1445,9 @@
   });
 
   // ── start ─────────────────────────────────────────────────────────
+  replaying = true;
   past.forEach(render);
+  replaying = false;
   applyState(S);
   var source = null;
   function listen() {

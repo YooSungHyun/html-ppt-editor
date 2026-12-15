@@ -179,7 +179,7 @@
   // block is now and how far the numbers after it moved, so picks are told in the server's current numbering.
   var shifts = []; // {from, by}, in order
   var numV = S.v; // the server's version these numbers are told in (this preview's, or the one its last save made)
-  var known = new Map(); // element -> {k, key, src}: blocks saved since this version was drawn
+  var known = new Map(); // element -> {k, key, v}: blocks saved since this version was drawn (and what is in and around them)
   function curK(stampK) {
     var k = stampK;
     shifts.forEach(function (s) { if (k >= s.from) k += s.by; });
@@ -536,7 +536,7 @@
       done: function (d) {
         renumber(d.block);
         if (d.block) {
-          known.set(el, { k: d.block.k, key: d.block.key, src: d.block.src, v: d.v });
+          known.set(el, { k: d.block.k, key: d.block.key, v: d.v });
           adopt(el, d.block.inner, d.v);
           adoptAround(el, d.block.outer, d.v);
         }
@@ -614,12 +614,12 @@
       done: function (d) {
         renumber(d.tail);
         if (d.head) {
-          known.set(X, { k: d.head.k, key: d.head.key, src: d.head.src, v: d.v });
+          known.set(X, { k: d.head.k, key: d.head.key, v: d.v });
           adopt(X, d.head.inner, d.v);
           adoptAround(X, d.head.outer, d.v);
         }
         if (d.tail) {
-          known.set(Y, { k: d.tail.k, key: d.tail.key, src: d.tail.src, v: d.v });
+          known.set(Y, { k: d.tail.k, key: d.tail.key, v: d.v });
           adopt(Y, d.tail.inner, d.v);
         }
       },
@@ -675,7 +675,7 @@
         renumber(d.block);
         known.delete(Y);
         if (d.block) {
-          known.set(X, { k: d.block.k, key: d.block.key, src: d.block.src, v: d.v });
+          known.set(X, { k: d.block.k, key: d.block.key, v: d.v });
           adopt(X, d.block.inner, d.v);
           adoptAround(X, d.block.outer, d.v);
         }
@@ -1589,8 +1589,7 @@
   }
   function movable(el) {
     if (!el || el === document.body || el === root || !el.isConnected) return false;
-    var k = el.getAttribute("data-hpe-e");
-    return !(k != null && (S.units || []).indexOf(+k) >= 0); // a slide itself stays where it is
+    return !unitOf(el); // a slide itself stays where it is
   }
   function hasText(el) { return !!textBlock(el) || !!el.querySelector("[data-hpe-t],[data-hpe-y]"); }
   function uiMake() {
@@ -2092,7 +2091,10 @@
         jumpBack(watchUnit);
       }
     } else if (m.kind === "slide") {
-      turnSlide(m.dir > 0 ? 1 : -1); // the page's 이전 장 / 다음 장
+      // the page's 이전 장 / 다음 장. The person has moved on: the place kept from before the last redraw is not put
+      // back any more (a laid-out deck turned within two seconds of a redraw was scrolled back to the slide before)
+      moved = true;
+      turnSlide(m.dir > 0 ? 1 : -1);
     } else if (m.kind === "unbox") {
       // a move or a new size the server refused: the element as it was
       if (sent && sent.el.isConnected) {
