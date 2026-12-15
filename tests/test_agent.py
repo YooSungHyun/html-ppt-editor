@@ -232,13 +232,13 @@ def test_a_stale_pick_is_said_not_sent(tmp_path):
     assert "그 사이 바뀌어 싣지 못했습니다" in log["prompts"][0]
 
 
-def test_login_error_is_shown_and_the_turn_fails(tmp_path):
+def test_a_refused_server_key_is_shown_and_the_turn_fails(tmp_path):
     store, doc, agent, scripts, _ = _setup(tmp_path)
-    scripts.append([("error", "authentication_failed", "Not logged in"), ("result", 0.0)])
+    scripts.append([("error", "authentication_failed", "Invalid API key"), ("result", 0.0)])
     _run_turn(agent, doc, "제목 바꿔줘")
     meta = store.get(doc)
     errors = [e for e in store.events(doc) if e["type"] == "error"]
-    assert meta["status"] == "failed" and "로그인이 필요합니다" in errors[0]["text"]
+    assert meta["status"] == "failed" and "ANTHROPIC_API_KEY 를 확인" in errors[0]["text"]
     assert store.current(doc) == CARD
     scripts.append([("result", 0.01)])
     _run_turn(agent, doc, "다시")  # a failed document can be sent to again
@@ -408,11 +408,9 @@ def test_every_document_shares_one_working_folder(tmp_path):
     assert log["options"].cwd == str(tmp_path / "claude-work")
 
 
-def test_deleting_a_document_removes_only_its_claude_records(tmp_path, monkeypatch):
-    config = tmp_path / "claude-config"
-    projects = config / "projects" / "-data-claude-work"
+def test_deleting_a_document_removes_only_its_claude_records(tmp_path):
+    projects = tmp_path / "data" / "claude-config" / "projects" / "-data-claude-work"
     projects.mkdir(parents=True)
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
     store, doc, agent, scripts, _ = _setup(tmp_path / "data")
     scripts.append([("init", "sess-a"), ("result", 0.0, "sess-a")])
     _run_turn(agent, doc, "hi")
@@ -539,57 +537,73 @@ def test_diff_of_a_claude_version_names_the_changed_lines_with_data_blobs_folded
     assert any("⟦DATA#" in ln for h in hunks for ln in h["new"])
 
 
-TOKEN = "sk-ant-oat01-" + "A1b2C3d4" * 6
+KEY = "sk-ant-api03-" + "A1b2C3d4" * 6
+LOGIN_TOKEN = "sk-ant-oat01-" + "A1b2C3d4" * 6
 
 
-def test_a_server_that_asks_for_tokens_calls_claude_only_with_the_persons_token(tmp_path, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "machine-key")
-    store, doc, agent, scripts, log = _setup(tmp_path, ask_token=True)
-    for missing in (None, "", "  ", "too-short", "has a space " + TOKEN):
-        with pytest.raises(AgentError, match="Claude 토큰을 넣어"):
-            asyncio.run(agent.send(doc, "제목 바꿔줘", token=missing))
+def test_a_server_that_asks_for_keys_calls_claude_only_with_the_persons_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", LOGIN_TOKEN)
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "machine-token")
+    store, doc, agent, scripts, log = _setup(tmp_path, ask_key=True)
+    for missing in (None, "", "  ", "too-short", "has a space " + KEY, "sk-ant-admin01-" + "A1b2C3d4" * 6):
+        with pytest.raises(AgentError, match="API 키를 넣어"):
+            asyncio.run(agent.send(doc, "제목 바꿔줘", api_key=missing))
     assert store.events(doc) == [] and store.get(doc)["status"] == "idle"  # nothing was started
     scripts.append([("init", "sess-t"), ("text", "네."), ("result", 0.01, "sess-t")])
-    _run_turn(agent, doc, "제목 바꿔줘", token=" " + TOKEN + "\n")
+    _run_turn(agent, doc, "제목 바꿔줘", api_key=" " + KEY + "\n")
     env = log["options"].env
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == TOKEN
-    assert env["ANTHROPIC_API_KEY"] == "" and env["ANTHROPIC_AUTH_TOKEN"] == ""  # not this machine's key
-    config = Path(env["CLAUDE_CONFIG_DIR"])  # nor its login: the CLI looks in a folder of its own
+    assert env["ANTHROPIC_API_KEY"] == KEY  # not this server's key, nor any login of this machine:
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "" and env["ANTHROPIC_AUTH_TOKEN"] == ""
+    config = Path(env["CLAUDE_CONFIG_DIR"])  # the CLI looks in a folder of its own
     assert config == tmp_path / "claude-config" and config.is_dir() and config.stat().st_mode & 0o077 == 0
     assert store.get(doc)["status"] == "idle"
-    for path in tmp_path.rglob("*"):  # the token is written nowhere
+    for path in tmp_path.rglob("*"):  # the key is written nowhere
         if path.is_file():
-            assert TOKEN.encode() not in path.read_bytes(), path
+            assert KEY.encode() not in path.read_bytes(), path
 
 
-def test_a_refused_token_is_explained_without_showing_it(tmp_path):
-    store, doc, agent, scripts, _ = _setup(tmp_path, ask_token=True)
-    scripts.append(
-        [("error", "authentication_failed", f"401 OAuth access token is invalid: {TOKEN}"), ("result", 0.0)]
-    )
-    _run_turn(agent, doc, "제목 바꿔줘", token=TOKEN)
+def test_a_claude_login_token_is_refused(tmp_path):
+    store, doc, agent, _, _ = _setup(tmp_path, ask_key=True)
+    with pytest.raises(AgentError, match="로그인 토큰은 받지 않습니다") as refused:
+        asyncio.run(agent.send(doc, "제목 바꿔줘", api_key=LOGIN_TOKEN))
+    assert LOGIN_TOKEN not in str(refused.value) and store.events(doc) == []
+
+
+def test_a_refused_key_is_explained_without_showing_it(tmp_path):
+    store, doc, agent, scripts, _ = _setup(tmp_path, ask_key=True)
+    scripts.append([("error", "authentication_failed", f"Invalid API key: {KEY}"), ("result", 0.0)])
+    _run_turn(agent, doc, "제목 바꿔줘", api_key=KEY)
     errors = [e for e in store.events(doc) if e["type"] == "error"]
-    assert store.get(doc)["status"] == "failed" and "이 토큰을 받지 않았습니다" in errors[0]["text"]
-    scripts.append([("raise", RuntimeError(f"boom {TOKEN}"))])
-    _run_turn(agent, doc, "다시", token=TOKEN)
+    assert store.get(doc)["status"] == "failed" and "이 API 키를 받지 않았습니다" in errors[0]["text"]
+    scripts.append([("raise", RuntimeError(f"boom {KEY}"))])
+    _run_turn(agent, doc, "다시", api_key=KEY)
     errors = [e for e in store.events(doc) if e["type"] == "error"]
-    assert TOKEN not in errors[-1]["text"] and "(토큰)" in errors[-1]["text"]
+    assert KEY not in errors[-1]["text"] and "(API 키)" in errors[-1]["text"]
 
 
-def test_a_server_for_one_person_ignores_a_token_and_uses_the_machines_login(tmp_path):
+def test_a_server_with_a_key_of_its_own_uses_it_and_no_login(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-own")
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", LOGIN_TOKEN)
     store, doc, agent, scripts, log = _setup(tmp_path)
     scripts.append([("result", 0.01)])
-    _run_turn(agent, doc, "제목 바꿔줘", token=TOKEN)
+    _run_turn(agent, doc, "제목 바꿔줘", api_key=KEY)
     env = log["options"].env
-    assert env.get("CLAUDE_CODE_OAUTH_TOKEN") != TOKEN
-    assert env.get("CLAUDE_CONFIG_DIR") != str(tmp_path / "claude-config")
-    assert not (tmp_path / "claude-config").exists()
+    assert not agent.ask_key and env["ANTHROPIC_API_KEY"] == "sk-ant-api03-own"
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "" and env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "claude-config")
 
 
-def test_a_token_servers_records_are_forgotten_in_its_own_folder(tmp_path):
-    store, doc, agent, scripts, _ = _setup(tmp_path, ask_token=True)
+def test_a_server_without_a_key_asks_for_one(tmp_path, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    store, doc, agent, _, _ = _setup(tmp_path)
+    assert agent.ask_key
+    with pytest.raises(AgentError, match="API 키를 넣어"):
+        asyncio.run(agent.send(doc, "제목 바꿔줘"))
+
+
+def test_claudes_records_are_forgotten_in_the_data_folder(tmp_path):
+    store, doc, agent, scripts, _ = _setup(tmp_path, ask_key=True)
     scripts.append([("init", "sess-a"), ("result", 0.0, "sess-a")])
-    _run_turn(agent, doc, "hi", token=TOKEN)
+    _run_turn(agent, doc, "hi", api_key=KEY)
     projects = tmp_path / "claude-config" / "projects" / "-work"
     projects.mkdir(parents=True)
     (projects / "sess-a.jsonl").write_text("{}")

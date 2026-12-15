@@ -9,13 +9,14 @@
      conversation, and the record says so
   6. deleting the document removes the claude CLI's records of its conversations
 
-Needs the machine's `claude` login (or ANTHROPIC_API_KEY). Costs a few cents. Exit code 0 when every check holds.
+Needs ANTHROPIC_API_KEY. Costs a few cents. Exit code 0 when every check holds.
 usage: uv run python scripts/smoke_claude.py [--model claude-sonnet-5-5] [--out results.json]
 """
 
 import argparse
 import asyncio
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -63,6 +64,9 @@ def main() -> int:
     parser.add_argument("--out", default="")
     parser.add_argument("--continue-in", nargs=2, metavar=("DATA", "DOC"), help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if not os.environ.get("ANTHROPIC_API_KEY", "").strip():
+        print("ANTHROPIC_API_KEY 를 설정하고 다시 실행하세요.", file=sys.stderr)
+        return 2
 
     if args.continue_in:  # step 4, in its own process
         data, doc = args.continue_in
@@ -154,12 +158,11 @@ def main() -> int:
         checks.append(("5: and the answer still says 5", "5" in fifth["reply"]))
         checks.append(("no turn failed", all(not r.get("errors") for r in results)))
         # 6. deleting the document also deletes the claude CLI's records of its conversations
-        from html_ppt_editor.agent import claude_projects_dir
-
+        projects = Path(data) / "claude-config" / "projects"
         sessions = store.get(doc).get("sessions") or []
-        before = [p for sid in sessions for p in claude_projects_dir().glob(f"*/{sid}.jsonl")]
+        before = [p for sid in sessions for p in projects.glob(f"*/{sid}.jsonl")]
         Agent(store, Bus()).delete(doc)
-        after = [p for sid in sessions for p in claude_projects_dir().glob(f"*/{sid}.jsonl")]
+        after = [p for sid in sessions for p in projects.glob(f"*/{sid}.jsonl")]
         checks.append(
             ("6: deleting the document removes Claude's records of it", len(before) >= 2 and not after)
         )

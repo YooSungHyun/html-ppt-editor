@@ -19,7 +19,7 @@ GrapesJS나 Froala 같은 편집기 라이브러리는 쓰지 않습니다. 문�
 
 ## Claude가 하는 일
 
-[Claude Agent SDK](https://pypi.org/project/claude-agent-sdk/)로 요청 하나를 한 턴으로 돌립니다. 셸·파일·웹은 막고, 그 문서 하나에 묶인 도구 다섯 개만 줍니다.
+[Claude Agent SDK](https://pypi.org/project/claude-agent-sdk/)로 요청 하나를 한 턴으로 돌립니다. 인증은 Anthropic API 키로만 합니다([서버로 열기](deploy.md#api-키)). 셸·파일·웹은 막고, 그 문서 하나에 묶인 도구 다섯 개만 줍니다.
 
 | 도구 | 하는 일 |
 |---|---|
@@ -38,7 +38,7 @@ GrapesJS나 Froala 같은 편집기 라이브러리는 쓰지 않습니다. 문�
 
 버전과 대화는 `data/docs/<id>/`에 파일로 남습니다(`versions/<n>.html`, `events.jsonl`, `meta.json`). 사람과 Claude의 수정은 같은 잠금 아래 차례로 쓰이고, Claude가 도는 동안에는 되돌리기를 막습니다.
 
-Claude CLI도 대화를 따로 기록합니다. 위치는 `~/.claude/projects/<데이터 폴더 경로>-claude-work/<세션>.jsonl`이고, `CLAUDE_CONFIG_DIR`를 두었으면 그 아래입니다.
+SDK에 든 Claude CLI도 대화를 따로 기록합니다. 위치는 `<data>/claude-config/projects/` 아래의 `<세션>.jsonl`입니다. 이 기계의 `~/.claude`는 쓰지 않습니다.
 
 - 서버를 다시 띄워도 대화가 이어지는 것은 이 기록 덕분입니다.
 - 목록에서 문서를 지우면 이 기록도 함께 지웁니다.

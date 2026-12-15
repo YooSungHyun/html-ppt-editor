@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/editor.png" alt="왼쪽에서 슬라이드의 요소를 골라 고치고 오른쪽에서 Claude에게 수정을 요청하는 편집 화면" width="100%">
+  <img src="docs/images/demo.gif" alt="HTML 파일을 올려 제목을 고치고, 글을 끌어 옮기고, Claude에게 지표를 하나 더 넣어 달라고 한 뒤 내려받는 모습" width="100%">
 </p>
 
 HTML로 만든 슬라이드·카드뉴스·웹페이지를 올려서 고치고, 올린 형식 그대로 내려받습니다. 고친 자리만 바뀌고 나머지 원본은 바이트 하나 달라지지 않습니다.
@@ -46,10 +46,12 @@ uv run html-ppt-editor
 
 브라우저에서 http://127.0.0.1:8000 을 열고 HTML 파일을 끌어다 놓으세요. 시험해 볼 파일은 [`examples/`](examples)에 있습니다.
 
-Claude에게 요청하려면 둘 중 하나를 준비합니다. 손으로만 고칠 때는 필요 없습니다.
+Claude에게 요청하려면 [Claude Console](https://platform.claude.com/settings/keys)에서 만든 Anthropic API 키가 필요합니다. 손으로만 고칠 때는 없어도 됩니다. 키는 둘 중 편한 방법으로 넣습니다.
 
-- [Claude Code](https://code.claude.com/docs)를 설치하고 `claude`를 실행해 로그인하거나,
-- 환경 변수 `ANTHROPIC_API_KEY`를 설정합니다.
+- 편집 화면의 **API 키** 칸에 넣습니다. 키는 그 브라우저에만 저장됩니다.
+- 서버를 띄우기 전에 환경 변수 `ANTHROPIC_API_KEY`로 설정합니다.
+
+요청 비용은 그 키의 계정에 청구됩니다. 요청 하나의 상한은 3달러이고 `--budget`으로 바꿉니다.
 
 ## 사용법
 
@@ -61,7 +63,7 @@ Claude에게 요청하려면 둘 중 하나를 준비합니다. 손으로만 고
 
 ## 여럿이 함께 쓰기
 
-`--ask-token`으로 띄우면 각자 자기 Claude 토큰을 넣어 씁니다. 토큰이 없어도 손으로 고치고 내려받을 수 있습니다.
+`--ask-key`로 띄우면 각자 자기 API 키를 넣어 씁니다. 키가 없어도 손으로 고치고 내려받을 수 있습니다.
 
 > [!WARNING]
 > 이 서버에는 로그인 기능이 없습니다. 밖에 열 때는 비밀번호를 거는 프록시 뒤에 두세요. 방법은 [서버로 열기](docs/deploy.md)에 있습니다.

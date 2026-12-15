@@ -346,33 +346,33 @@ def test_send_runs_a_turn_and_its_events_arrive(client):
     assert client.post(f"/docs/{doc}/send", json={"text": "또"}, headers=ORIGIN).status_code == 409
 
 
-def test_a_server_for_several_people_asks_each_request_for_a_claude_token(tmp_path):
-    token = "sk-ant-oat01-" + "Zz09" * 12
-    app = create_app(tmp_path, client_factory=OneReply, node=None, ask_token=True)
+def test_a_server_for_several_people_asks_each_request_for_an_api_key(tmp_path):
+    key = "sk-ant-api03-" + "Zz09" * 12
+    app = create_app(tmp_path, client_factory=OneReply, node=None, ask_key=True)
     with TestClient(app, base_url=BASE) as c:
         doc = _upload(c)
-        assert c.get(f"/docs/{doc}/state").json()["ask_token"] is True
+        assert c.get(f"/docs/{doc}/state").json()["ask_key"] is True
         page = c.get(f"/docs/{doc}").text
-        assert "data-token" in page and "claude setup-token" in page
+        assert "data-api-key" in page and "setup-token" not in page
         r = c.post(f"/docs/{doc}/send", json={"text": "몇 장이야?"}, headers=ORIGIN)
-        assert r.status_code == 400 and "Claude 토큰" in r.json()["error"]
-        r = c.post(f"/docs/{doc}/send", json={"text": "몇 장이야?", "token": token}, headers=ORIGIN)
+        assert r.status_code == 400 and "API 키를 넣어" in r.json()["error"]
+        r = c.post(f"/docs/{doc}/send", json={"text": "몇 장이야?", "api_key": key}, headers=ORIGIN)
         assert r.status_code == 200
         for _ in range(100):
             events = c.get(f"/docs/{doc}/events?once=1").json()["events"]
             if events and events[-1]["type"] == "done":
                 break
             time.sleep(0.05)
-        assert [e["type"] for e in events] == ["user", "text", "done"] and token not in str(events)
+        assert [e["type"] for e in events] == ["user", "text", "done"] and key not in str(events)
     for path in tmp_path.rglob("*"):
         if path.is_file():
-            assert token.encode() not in path.read_bytes(), path
+            assert key.encode() not in path.read_bytes(), path
 
 
-def test_a_server_for_one_person_shows_no_token_field(client):
+def test_a_server_with_a_key_of_its_own_shows_no_key_field(client):
     doc = _upload(client)
-    assert client.get(f"/docs/{doc}/state").json()["ask_token"] is False
-    assert "data-token" not in client.get(f"/docs/{doc}").text
+    assert client.get(f"/docs/{doc}/state").json()["ask_key"] is False
+    assert "data-api-key" not in client.get(f"/docs/{doc}").text
 
 
 def test_a_hostile_file_name_is_escaped(client):

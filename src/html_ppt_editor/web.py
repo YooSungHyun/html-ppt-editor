@@ -51,17 +51,17 @@ def create_app(
     budget_usd: float = 3.0,
     check_wait: float | None = None,
     allowed_hosts: frozenset[str] | None = LOOPBACK,
-    ask_token: bool = False,
+    ask_key: bool = False,
 ) -> FastAPI:
     """allowed_hosts: the names this server may be reached by (the Host header); None accepts any. Refusing other
     names keeps a web page that points its own domain at 127.0.0.1 (DNS rebinding) from using the editor.
-    ask_token: Claude is called with the token each person puts in on the page, never with this machine's login."""
+    ask_key: Claude is called with the API key each person puts in on the page, also when this server has its own."""
     store = Store(data)
     store.recover()
     bus = Bus()
     kw = {"check_wait": check_wait} if check_wait is not None else {}
     agent = Agent(
-        store, bus, node=node, client_factory=client_factory, budget_usd=budget_usd, ask_token=ask_token, **kw
+        store, bus, node=node, client_factory=client_factory, budget_usd=budget_usd, ask_key=ask_key, **kw
     )
     app = FastAPI(title="HTML 대화형 편집기", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.store, app.state.agent, app.state.bus = store, agent, bus
@@ -118,7 +118,7 @@ def create_app(
             "cost_usd": meta.get("cost_usd") or 0.0, "v": store.version(meta), "can": store.can(meta),
             "steps": len(meta["hist"]) - 1, "chars": len(text),
             "missing": files.missing_assets(text, meta["main"], file_set),
-            "frame": f"/docs/{doc_id}/view/{quote(meta['main'])}", "ask_token": ask_token,
+            "frame": f"/docs/{doc_id}/view/{quote(meta['main'])}", "ask_key": agent.ask_key,
         }  # fmt: skip
 
     # ── pages ──
@@ -499,9 +499,9 @@ def create_app(
     async def send(doc_id: str, request: Request):
         body = await request.json()
         picked = body.get("picked") if isinstance(body.get("picked"), dict) else None
-        token = body.get("token") if isinstance(body.get("token"), str) else None
+        api_key = body.get("api_key") if isinstance(body.get("api_key"), str) else None
         event = await agent.send(
-            doc_id, str(body.get("text") or ""), model=body.get("model"), picked=picked, token=token
+            doc_id, str(body.get("text") or ""), model=body.get("model"), picked=picked, api_key=api_key
         )
         return {"event": event}
 

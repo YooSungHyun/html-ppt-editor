@@ -16,8 +16,9 @@
   var form = $("[data-ask]");
   var text = form.querySelector("textarea");
   var modelBox = $("[data-model]");
-  var tokenBox = $("[data-token]"); // only on a server for several people: each person's own Claude token
-  var TOKEN_KEY = "hpe.claude-token"; // kept in this browser only (the preview runs without this origin's storage)
+  var keyBox = $("[data-api-key]"); // on a server with no API key of its own: each person's Anthropic API key
+  var KEY_AT = "hpe.api-key"; // kept in this browser only (the preview runs without this origin's storage)
+  try { localStorage.removeItem("hpe.claude-token"); } catch (e) {} // (a login token an earlier version kept)
   var picked = null; // {k, key, tag, text, img}
   var reselect = null; // the element to pick again once the next version is drawn (its number there)
   var reselectKey = null; // ... and its fingerprint, when a version from elsewhere may have moved the numbers
@@ -196,7 +197,7 @@
     running = on;
     var status = $("[data-status]");
     $("[data-stop]").hidden = !on;
-    $("[data-send]").disabled = on || noToken();
+    $("[data-send]").disabled = on || noKey();
     if (on) {
       status.hidden = false;
       status.className = "status";
@@ -1398,42 +1399,48 @@
     flush().then(function () { location.href = href; }).catch(function (err) { flash(err.message); });
   });
   $("[data-stop]").addEventListener("click", function () { post("/stop").catch(function (e) { flash(e.message); }); });
-  // a server for several people: with no token in, the request box and its button are off (the rest of the editor works)
-  function noToken() { return !!tokenBox && !tokenBox.value.trim(); }
-  var askHint = text.placeholder;
-  function tokenState() {
-    var off = noToken();
-    text.disabled = off;
-    text.placeholder = off ? "위 칸에 Claude 토큰을 넣으면 요청을 보낼 수 있습니다" : askHint;
-    $("[data-send]").disabled = off || running;
-    tokenBox.parentNode.classList.toggle("no-token", off);
+  // with no API key in, the request box and its button are off (the rest of the editor works). Only an API key is
+  // kept or sent: anything else put in the field (a Claude login's token, say) stays there and is said to be wrong
+  function apiKey() {
+    var v = keyBox ? keyBox.value.trim() : "";
+    return /^sk-ant-api\d{2}-[\w-]{20,300}$/.test(v) ? v : "";
   }
-  if (tokenBox) {
-    try { tokenBox.value = localStorage.getItem(TOKEN_KEY) || ""; } catch (e) {}
-    tokenBox.addEventListener("input", function () {
-      var v = tokenBox.value.trim();
-      try { if (v) localStorage.setItem(TOKEN_KEY, v); else localStorage.removeItem(TOKEN_KEY); } catch (e) {}
-      tokenState();
+  function noKey() { return !!keyBox && !apiKey(); }
+  var askHint = text.placeholder;
+  var keyHelp = $("[data-key-help]");
+  var keyHint = keyHelp && keyHelp.innerHTML;
+  function keyState() {
+    var off = noKey();
+    var wrong = off && !!keyBox.value.trim();
+    text.disabled = off;
+    text.placeholder = off ? "위 칸에 API 키를 넣으면 요청을 보낼 수 있습니다" : askHint;
+    $("[data-send]").disabled = off || running;
+    keyBox.parentNode.classList.toggle("no-key", off);
+    keyHelp.classList.toggle("bad", wrong);
+    if (wrong) keyHelp.textContent = "API 키가 아닙니다 — sk-ant-api 로 시작하는 키를 넣어 주세요. Claude 구독 로그인 토큰은 쓸 수 없습니다.";
+    else keyHelp.innerHTML = keyHint;
+  }
+  if (keyBox) {
+    try { keyBox.value = localStorage.getItem(KEY_AT) || ""; } catch (e) {}
+    keyBox.addEventListener("input", function () {
+      var v = apiKey();
+      try { if (v) localStorage.setItem(KEY_AT, v); else localStorage.removeItem(KEY_AT); } catch (e) {}
+      keyState();
     });
-    tokenState();
+    keyState();
   }
   form.addEventListener("submit", function (ev) {
     ev.preventDefault();
     var body = text.value.trim();
     if (!body || running) return;
-    var token = tokenBox ? tokenBox.value.trim() : undefined;
-    if (tokenBox && !token) {
-      flash("Claude 토큰을 먼저 넣어 주세요 — 터미널에서 claude setup-token 으로 만듭니다.");
-      tokenBox.focus();
-      return;
-    }
+    if (noKey()) { keyBox.focus(); return; }
     setRunning(true);
     flush(!!picked)
       .catch(function (err) {
         if (!err.lostPick) throw err;
         flash("고른 요소를 지금 판에서 찾지 못해 요소 없이 보냅니다."); // the request still goes, without the pick
       })
-      .then(function () { return post("/send", { text: body, model: modelBox.value, picked: picked ? { k: picked.k, key: picked.key } : null, token: token }); })
+      .then(function () { return post("/send", { text: body, model: modelBox.value, picked: picked ? { k: picked.k, key: picked.key } : null, api_key: keyBox ? apiKey() : undefined }); })
       .then(function () { text.value = ""; })
       .catch(function (err) { setRunning(false); flash(err.message); });
   });

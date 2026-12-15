@@ -33,13 +33,22 @@ MODELS = ("claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-ha
 DEFAULT_MODEL = "claude-sonnet-5-5"
 _LADDER = ("claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")  # higher first
 TEXT_MAX = 8000
-# a server for several people (--ask-token) calls Claude with the OAuth token the person put in (`claude setup-token`),
-# never with this machine's login: the token comes with each request and lives only in the claude process's env
-TOKEN = re.compile(r"[\x21-\x7e]{20,500}")
-TOKEN_NEEDED = "Claude 토큰을 넣어 주세요 — 터미널에서 `claude setup-token` 으로 만든 토큰을 요청 칸 위 'Claude 토큰'에 넣습니다."
-TOKEN_FAILED = (
-    "Claude 가 이 토큰을 받지 않았습니다(틀렸거나 만료됨) — 터미널에서 `claude setup-token` 으로 새 토큰을 만들어 "
-    "'Claude 토큰'에 다시 넣고 보내 주세요."
+# Claude is called with an Anthropic API key and nothing else: the server's own (ANTHROPIC_API_KEY), or the one each
+# person puts in on the page, which comes with each request and lives only in the claude process's env. A Claude.ai
+# login or its OAuth token is never used or taken: Anthropic does not let a product collect or route those
+# (https://code.claude.com/docs/en/legal-and-compliance).
+API_KEY = re.compile(r"sk-ant-api\d{2}-[\w-]{20,300}")
+KEY_NEEDED = "Anthropic API 키를 넣어 주세요 — Claude Console(platform.claude.com)에서 만든 키(sk-ant-api…)를 요청 칸 위 'API 키'에 넣습니다."
+KEY_NOT_TOKEN = (
+    "Claude 구독 로그인 토큰은 받지 않습니다 — Claude Console(platform.claude.com)에서 만든 API 키(sk-ant-api…)를 넣어 주세요."
+)
+KEY_FAILED = (
+    "Claude 가 이 API 키를 받지 않았습니다(틀렸거나 꺼진 키) — Claude Console(platform.claude.com)에서 키를 확인해 "
+    "'API 키'에 다시 넣고 보내 주세요."
+)
+SERVER_KEY_FAILED = (
+    "Claude 가 이 서버의 API 키를 받지 않았습니다 — ANTHROPIC_API_KEY 를 확인하고 서버를 다시 띄운 뒤 "
+    "요청을 다시 보내 주세요."
 )
 CHECK_WAIT = 12.0  # seconds html_check waits for the preview to draw the current version
 CHECK_POLL = 0.3
@@ -111,20 +120,18 @@ def lower_of(model: str) -> str | None:
     return _LADDER[_LADDER.index(model) + 1] if model in _LADDER[:-1] else None
 
 
-def agent_env(token: str | None = None, config_dir: Path | None = None) -> dict[str, str]:
+def agent_env(api_key: str, config_dir: Path) -> dict[str, str]:
     """The environment of the claude process: this server's, without the variables of a Claude Code session
-    this server may have been started from (they would make the child think it is nested). Authentication is the
-    machine's `claude` login, or ANTHROPIC_API_KEY when it is set — or, with a token, only that token: the SDK lays
-    these values over this server's own environment, so the API key and login are blanked, and the CLI looks for a
-    login in a folder of its own (config_dir) where there is none."""
+    this server may have been started from (they would make the child think it is nested). It authenticates with this
+    API key only: the SDK lays these values over this server's own environment, so other credentials are blanked, and
+    the CLI looks for a login in a folder of its own (config_dir) where there is none."""
     env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE" and not k.startswith("CLAUDE_CODE_")}
-    if token is not None:
-        env.update(
-            CLAUDE_CODE_OAUTH_TOKEN=token,
-            ANTHROPIC_API_KEY="",
-            ANTHROPIC_AUTH_TOKEN="",
-            CLAUDE_CONFIG_DIR=str(config_dir),
-        )
+    env.update(
+        ANTHROPIC_API_KEY=api_key,
+        ANTHROPIC_AUTH_TOKEN="",
+        CLAUDE_CODE_OAUTH_TOKEN="",
+        CLAUDE_CONFIG_DIR=str(config_dir),
+    )
     return env
 
 
@@ -132,16 +139,11 @@ def _clip(text: str, limit: int = RESULT_SHOWN) -> str:
     return text if len(text) <= limit else text[: limit - 40] + f"\n…(이하 {len(text) - limit + 40}자 줄임)"
 
 
-def problem(kind: str | None, text: str = "", token: bool = False) -> str:
-    """Why Claude answered with an error instead of a reply, for the person (token: the person's own token was used)."""
+def problem(kind: str | None, text: str = "", own_key: bool = False) -> str:
+    """Why Claude answered with an error instead of a reply, for the person (own_key: the person's own key was used)."""
     low = (text or "").lower()
     if kind == "authentication_failed" or "login" in low or "authentication" in low or "api key" in low:
-        if token:
-            return TOKEN_FAILED
-        return (
-            "Claude 로그인이 필요합니다 — 이 서버를 띄운 계정에서 터미널에 `claude` 를 실행해 로그인하거나, "
-            "ANTHROPIC_API_KEY 를 설정한 뒤 서버를 다시 띄우고 요청을 다시 보내 주세요."
-        )
+        return KEY_FAILED if own_key else SERVER_KEY_FAILED
     if kind == "rate_limit" or "rate limit" in low or "usage limit" in low:
         return (
             "Claude 사용 한도에 걸렸습니다 — 잠시 뒤 다시 보내거나 다른 모델을 골라 보내 주세요. "
@@ -155,15 +157,8 @@ def problem(kind: str | None, text: str = "", token: bool = False) -> str:
 _SESSION_NAME = re.compile(r"[A-Za-z0-9_-]{1,80}")
 
 
-def claude_projects_dir(config_dir: Path | None = None) -> Path:
-    """Where the claude CLI keeps conversation records: <config dir>/projects/<working folder, encoded>/<session>.jsonl."""
-    base = config_dir or os.environ.get("CLAUDE_CONFIG_DIR")
-    return (Path(base) if base else Path.home() / ".claude") / "projects"
-
-
-def forget_sessions(sessions: list[str], projects: Path | None = None) -> list[Path]:
+def forget_sessions(sessions: list[str], projects: Path) -> list[Path]:
     """Remove the CLI's record files of exactly these sessions (and a folder of the same name, if the CLI made one)."""
-    projects = projects or claude_projects_dir()
     removed: list[Path] = []
     for sid in dict.fromkeys(s for s in sessions if s and _SESSION_NAME.fullmatch(s)):
         for path in projects.glob(f"*/{sid}.jsonl"):
@@ -214,13 +209,16 @@ class Agent:
         client_factory: Callable | None = None,
         budget_usd: float = 3.0,
         check_wait: float = CHECK_WAIT,
-        ask_token: bool = False,
+        ask_key: bool = False,
     ):
-        """ask_token: Claude is called only with the token each request brings (a server for several people); the
-        claude process then keeps its records in <data>/claude-config, not in this machine's ~/.claude."""
+        """ask_key: Claude is called only with the API key each request brings, even when this server has one of its
+        own (a server for several people). Without a key of its own a server always asks."""
         self.store = store
-        self.ask_token = ask_token
-        self.config_dir = store.root / "claude-config" if ask_token else None
+        self.server_key = "" if ask_key else os.environ.get("ANTHROPIC_API_KEY", "").strip()
+        self.ask_key = not self.server_key
+        # the claude process keeps its settings and its conversation records (projects/<folder>/<session>.jsonl) here,
+        # not in this machine's ~/.claude, where the login of the person who started the server would be
+        self.config_dir = store.root / "claude-config"
         self.bus = bus
         self.node = node if node is not None else shutil.which("node")
         self.client_factory = client_factory or _real_client
@@ -245,7 +243,7 @@ class Agent:
         self.store.delete(doc_id)  # refused while a turn runs
         return forget_sessions(
             [*(meta.get("sessions") or []), meta.get("sdk_session") or ""],
-            claude_projects_dir(self.config_dir),
+            self.config_dir / "projects",
         )
 
     # ── record + publish ──
@@ -327,16 +325,16 @@ class Agent:
         text: str,
         model: str | None = None,
         picked: dict | None = None,
-        token: str | None = None,
+        api_key: str | None = None,
     ) -> dict:
-        """Put a request and start its turn. Returns the request's event. token: the person's Claude OAuth token,
+        """Put a request and start its turn. Returns the request's event. api_key: the person's Anthropic API key,
         used (and required) only when the server asks for one; it is never written anywhere."""
         text = (text or "").strip()
         if not text:
             raise AgentError("요청을 적어 주세요.")
-        token = (token or "").strip() if self.ask_token else None
-        if token is not None and not TOKEN.fullmatch(token):
-            raise AgentError(TOKEN_NEEDED)
+        api_key = (api_key or "").strip() if self.ask_key else self.server_key
+        if self.ask_key and not API_KEY.fullmatch(api_key):
+            raise AgentError(KEY_NOT_TOKEN if api_key.startswith("sk-ant-oat") else KEY_NEEDED)
         if len(text) > TEXT_MAX:
             raise AgentError(f"요청이 너무 깁니다({TEXT_MAX}자 이하).")
         model = (model or "").strip() or None
@@ -353,7 +351,7 @@ class Agent:
         )
         self.store.patch(doc_id, status="running", turn=turn, model=model, told=event["n"])
         self.bus.publish(doc_id, {"type": "status", "status": "running"})
-        self.tasks[doc_id] = asyncio.create_task(self._turn(doc_id, prompt, turn, model, token))
+        self.tasks[doc_id] = asyncio.create_task(self._turn(doc_id, prompt, turn, model, api_key))
         return event
 
     async def stop(self, doc_id: str) -> bool:
@@ -496,7 +494,7 @@ class Agent:
 
         return [html_outline, html_read, html_search, html_edit, html_check]
 
-    def options(self, doc_id: str, meta: dict, model: str, tools: list, token: str | None = None):
+    def options(self, doc_id: str, meta: dict, model: str, tools: list, api_key: str):
         from claude_agent_sdk import (
             CanUseToolShadowedWarning,
             ClaudeAgentOptions,
@@ -517,21 +515,20 @@ class Agent:
             )
 
         # one empty folder for every document: the claude process has nothing to look at but the tools, and the CLI keeps
-        # its conversation records under one ~/.claude/projects folder for this data folder, not one per document
+        # its conversation records under one projects/ folder for this data folder, not one per document
         work = self.store.root / "claude-work"
         work.mkdir(exist_ok=True)
-        if self.config_dir is not None:
-            self.config_dir.mkdir(mode=0o700, exist_ok=True)
+        self.config_dir.mkdir(mode=0o700, exist_ok=True)
         return ClaudeAgentOptions(
             model=model, fallback_model=lower_of(model), system_prompt=SYSTEM_PROMPT, tools=[],
             mcp_servers={"doc": create_sdk_mcp_server("doc", tools=tools)}, allowed_tools=list(TOOL_NAMES),
             can_use_tool=only_document_tools, setting_sources=[], strict_mcp_config=True, permission_mode="default",
-            resume=meta.get("sdk_session"), cwd=str(work), env=agent_env(token, self.config_dir), max_budget_usd=self.budget_usd,
+            resume=meta.get("sdk_session"), cwd=str(work), env=agent_env(api_key, self.config_dir), max_budget_usd=self.budget_usd,
             max_turns=40, include_partial_messages=True,
         )  # fmt: skip
 
     # ── one turn ──
-    async def _turn(self, doc_id: str, prompt: str, turn: int, model: str, token: str | None = None) -> None:
+    async def _turn(self, doc_id: str, prompt: str, turn: int, model: str, api_key: str) -> None:
         from claude_agent_sdk import CLINotFoundError
 
         started = time.monotonic()
@@ -539,7 +536,7 @@ class Agent:
         try:
             for attempt in range(2):
                 session = self.store.get(doc_id).get("sdk_session")
-                final, failed_text, raw = await self._attempt(doc_id, prompt, turn, model, token)
+                final, failed_text, raw = await self._attempt(doc_id, prompt, turn, model, api_key)
                 lost = session and attempt == 0 and LOST_SESSION in raw and doc_id not in self.stopping
                 if not lost:
                     break
@@ -548,7 +545,7 @@ class Agent:
                 self.store.patch(doc_id, sdk_session=None, session_cost=None)
                 self.log(doc_id, {"type": "note", "text": LOST_NOTE, "turn": turn})
         except CLINotFoundError:
-            failed_text = "Claude 실행 파일(claude CLI)을 찾지 못했습니다 — README 의 '준비'를 보고 Claude Code 를 설치·로그인해 주세요."
+            failed_text = "Claude 실행 파일(claude CLI)을 찾지 못했습니다 — `uv sync` 로 claude-agent-sdk 를 다시 설치해 주세요."
         except asyncio.CancelledError:
             final = "stopped"
         finally:
@@ -588,7 +585,7 @@ class Agent:
                 pass  # the document was deleted meanwhile
 
     async def _attempt(
-        self, doc_id: str, prompt: str, turn: int, model: str, token: str | None = None
+        self, doc_id: str, prompt: str, turn: int, model: str, api_key: str
     ) -> tuple[str, str, str]:
         """One conversation with the claude process → (final status, the failure to show, the raw failure text)."""
         from claude_agent_sdk import (
@@ -604,7 +601,7 @@ class Agent:
         final, failed_text, raw = "idle", "", ""
         meta = self.store.get(doc_id)
         tools = self.tools(doc_id, turn)
-        options = self.options(doc_id, meta, model, tools, token)
+        options = self.options(doc_id, meta, model, tools, api_key)
         session_before = meta.get("sdk_session")
         try:
             async with self.client_factory(options, tools) as client:
@@ -622,7 +619,7 @@ class Agent:
                     elif isinstance(message, AssistantMessage):
                         if message.error:
                             raw = " ".join(b.text for b in message.content if isinstance(b, TextBlock))
-                            failed_text = problem(message.error, raw, token is not None)
+                            failed_text = problem(message.error, raw, self.ask_key)
                             continue
                         for block in message.content:
                             if isinstance(block, TextBlock) and block.text.strip():
@@ -673,12 +670,11 @@ class Agent:
             if doc_id in self.stopping:
                 final, failed_text = "stopped", ""
             else:
-                failed_text = problem(None, raw, token is not None)
+                failed_text = problem(None, raw, self.ask_key)
         finally:
             self.clients.pop(doc_id, None)
-        if token:  # what is shown to everyone on the document never carries the token, whatever the CLI said
-            failed_text, raw = failed_text.replace(token, "(토큰)"), raw.replace(token, "(토큰)")
-        return final, failed_text, raw
+        # what is shown to everyone on the document never carries the key, whatever the CLI said
+        return final, failed_text.replace(api_key, "(API 키)"), raw.replace(api_key, "(API 키)")
 
 
 def _tool_input(inp: dict) -> str:

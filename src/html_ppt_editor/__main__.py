@@ -2,6 +2,7 @@
 
 import argparse
 import ipaddress
+import os
 import sys
 from pathlib import Path
 
@@ -21,8 +22,9 @@ def main(argv: list[str] | None = None) -> int:
         help="이 서버를 열 때 쓸 주소 이름을 더한다(기본: localhost·127.0.0.1·::1 과 --host 의 주소). 여러 번 줄 수 있다",
     )  # fmt: skip
     parser.add_argument(
-        "--ask-token", action="store_true",
-        help="여럿이 쓰는 서버: Claude 를 이 기계의 로그인이 아니라 쓰는 사람이 화면에 넣은 OAuth 토큰(claude setup-token)으로 부른다",
+        "--ask-key", action="store_true",
+        help="여럿이 쓰는 서버: ANTHROPIC_API_KEY 가 있어도 쓰지 않고, 쓰는 사람이 화면에 넣은 API 키로 Claude 를 부른다"
+        "(ANTHROPIC_API_KEY 가 없으면 언제나 이렇게 한다)",
     )  # fmt: skip
     args = parser.parse_args(argv)
 
@@ -30,16 +32,17 @@ def main(argv: list[str] | None = None) -> int:
         loopback = ipaddress.ip_address(args.host).is_loopback
     except ValueError:
         loopback = args.host == "localhost"
-    if not loopback and args.ask_token:
+    server_key = not args.ask_key and bool(os.environ.get("ANTHROPIC_API_KEY", "").strip())
+    if not loopback and not server_key:
         print(
-            f"주의: {args.host} 에 닿는 누구나 로그인 없이 문서를 보고 고칠 수 있습니다(Claude 는 각자의 토큰으로만 돕니다). "
+            f"주의: {args.host} 에 닿는 누구나 로그인 없이 문서를 보고 고칠 수 있습니다(Claude 는 각자의 API 키로만 돕니다). "
             "앞에 비밀번호를 거는 프록시를 두고, 그 프록시만 닿는 주소에 묶으세요(README).",
             file=sys.stderr,
         )
     elif not loopback:
         print(
-            f"주의: {args.host} 에 묶으면 이 주소에 닿는 누구나 로그인 없이 이 서버의 Claude 로그인으로 요청을 보낼 수 있습니다. "
-            "원격 기계라면 127.0.0.1 로 두고 SSH 터널로 여세요(README).",
+            f"주의: {args.host} 에 묶으면 이 주소에 닿는 누구나 로그인 없이 이 서버의 API 키로 Claude 에 요청을 보낼 수 있습니다. "
+            "혼자 쓴다면 127.0.0.1 로 두고 SSH 터널로, 여럿이 쓴다면 --ask-key 를 주고 여세요(README).",
             file=sys.stderr,
         )
 
@@ -53,8 +56,10 @@ def main(argv: list[str] | None = None) -> int:
         )
     else:
         allowed = frozenset(LOOPBACK | {args.host.strip("[]").lower()} | {h.lower() for h in args.allow_host})
-    app = create_app(Path(args.data), budget_usd=args.budget, allowed_hosts=allowed, ask_token=args.ask_token)
+    app = create_app(Path(args.data), budget_usd=args.budget, allowed_hosts=allowed, ask_key=args.ask_key)
     print(f"HTML 대화형 편집기: http://{args.host}:{args.port}/  (데이터: {Path(args.data).resolve()})")
+    if not server_key:
+        print("Claude 요청에는 편집 화면에 넣은 Anthropic API 키를 씁니다(서버의 ANTHROPIC_API_KEY 는 쓰지 않거나 없음).")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0
 

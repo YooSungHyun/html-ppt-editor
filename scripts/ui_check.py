@@ -19,6 +19,7 @@ import argparse
 import base64
 import io
 import json
+import os
 import re
 import shutil
 import socket
@@ -189,8 +190,14 @@ def main() -> int:
     port = free_port()
     data = tempfile.mkdtemp(prefix="hpe-ui-")
     log = open(out / "server.log", "w")
+    env = dict(os.environ)
+    if args.no_claude:  # a made-up key, so that the page is the one of a server with a key of its own
+        env["ANTHROPIC_API_KEY"] = "sk-ant-api03-" + "ui-check" * 6
+    elif not env.get("ANTHROPIC_API_KEY", "").strip():
+        parser.error("ANTHROPIC_API_KEY 를 설정하거나 --no-claude 를 주세요.")
     server = subprocess.Popen(
-        [sys.executable, "-m", "html_ppt_editor", "--port", str(port), "--data", data], stdout=log, stderr=log
+        [sys.executable, "-m", "html_ppt_editor", "--port", str(port), "--data", data],
+        stdout=log, stderr=log, env=env,
     )
     base = f"http://127.0.0.1:{port}"
     try:
