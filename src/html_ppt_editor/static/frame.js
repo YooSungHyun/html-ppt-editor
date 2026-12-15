@@ -971,7 +971,9 @@
       }
       var t = under(ev);
       if (editing && editing.el.contains(t) && t.tagName !== "IMG") {
-        // moving the caret in the open text — and the piece of it under the pointer is picked
+        // moving the caret in the open text — and the piece of it under the pointer is picked. The browser has
+        // placed the caret at the press; the click itself goes no further (a deck turning its slide on any click)
+        ev.stopPropagation();
         var at = pieceAt(t, editing.el);
         if (at !== selected) select(at);
         return;
@@ -1033,9 +1035,10 @@
         whenIdle(function () { say("props", {}); });
         return;
       }
-      if (!editMode || (editing && editing.el.contains(ev.target))) return; // in a text: the browser selects a word
+      if (!editMode) return;
+      ev.stopPropagation(); // (the page's own handlers stay quiet)
+      if (editing && editing.el.contains(ev.target)) return; // in a text: the browser selects a word
       ev.preventDefault();
-      ev.stopPropagation();
       var part = pic ? stampOf(pic, "data-hpe-e") : null;
       if (part && svgText(part)) {
         if (part !== selected) select(part);
@@ -1049,8 +1052,9 @@
       type,
       function (ev) {
         if (!editMode || uiPart(ev.target)) return;
-        if (editing && editing.el.contains(ev.target)) return;
-        ev.stopPropagation(); // the page's own handlers (slide changes on click...) stay quiet while editing by hand
+        // the page's own handlers (slide changes on a press...) stay quiet while editing by hand — in a text that is
+        // open as well: the browser still places the caret and selects (that is not a handler's doing)
+        ev.stopPropagation();
         if (type === "submit") ev.preventDefault();
       },
       true

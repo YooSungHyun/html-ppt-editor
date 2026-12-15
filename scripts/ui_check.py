@@ -2322,6 +2322,13 @@ def main() -> int:
             z_part = zst()
             page.mouse.click(zb["x"] + 10, zb["y"] + zb["height"] / 2)
             page.wait_for_timeout(300)
+            # ... and a click in the text now open (to move the caret), or a double click there (a word), is the
+            # editor's as well: this deck turns on any click, and must not hear them
+            page.mouse.click(zb["x"] + 40, zb["y"] + zb["height"] / 2)
+            page.wait_for_timeout(250)
+            page.mouse.dblclick(zb["x"] + 25, zb["y"] + zb["height"] / 2)
+            page.wait_for_timeout(250)
+            z_caret = (zst(), view().evaluate("() => !!document.querySelector('.hpe-editing')"))
             page.keyboard.press("Escape")
             v0 = server_label(doc_z)
             drag(part("left"), 50, 25)  # 50, 25 screen pixels = 100, 50 of the deck (zoomed to half)
@@ -2360,6 +2367,12 @@ def main() -> int:
                 and z_nudged[1]["slide"] == 3
                 and z_nudged[2] == v_sized + 1,
                 f"{z_start} {z_next} {z_part} {z_moved} {z_undo} {z_sized[0][-60:]} {z_sized[1]} {z_nudged[0][-70:]} {z_nudged[1:]}",
+            )
+            check(
+                "편집: a click or a double click in a text that is already open moves the caret there and is not heard "
+                "by the deck (one that turns on any click stays on its slide and its shown part)",
+                z_caret == ({"slide": 2, "shown": "zf1"}, True),
+                f"{z_caret}",
             )
             page.screenshot(path=str(out / "PP-moved-sized.png"))
 
