@@ -5,14 +5,16 @@ The source text is the document; what a browser shows is not. A page's scripts r
 slides, turn markers into links, draw charts), so saving the DOM of the preview would write all of that
 back into the user's file. Instead (the backoffice card editor's rule): find each element's place in the
 source, put position markers only into the copy that is shown in the preview (`stamp`), and when a person
-edits a piece of text, write just that piece back into the source at that place (`patch_fragment`).
+edits a piece of text, write just that piece back into the source at that place (`patch_block`, and
+`split_block` / `join_blocks` for Enter and Backspace between blocks).
 
   * `parse`            elements with their source positions (start tag, inner, end tag).
   * `fragments`        pieces of text a person can edit in place: an element whose content is text and
                        inline formatting only (a heading, a paragraph, a list item, a cell).
   * `elements`         elements a person can pick, move up/down, duplicate or delete (`apply_element`).
   * `stamp`            the preview copy: `data-hpe-t="n"` on fragments, `data-hpe-e="k"` on elements.
-  * `patch_fragment`   write one edited fragment back; refuse when the source changed under it.
+  * `patch_block`      write one typed block back by its element number; refuse when the source changed under
+                       it. (`patch_fragment`, by fragment number, is the earlier form: the page no longer sends it.)
 """
 
 import hashlib
@@ -22,6 +24,7 @@ import urllib.parse
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import lru_cache
 from html.parser import HTMLParser
 
 VOID = {
@@ -32,7 +35,8 @@ INLINE = {
     "a", "abbr", "b", "bdi", "bdo", "br", "cite", "code", "data", "del", "dfn", "em", "font", "i", "img", "ins",
     "kbd", "mark", "q", "s", "samp", "small", "span", "strike", "strong", "sub", "sup", "time", "u", "var", "wbr",
 }  # fmt: skip
-# Nothing inside these is edited by hand or picked (their content is not shown as text, or not editable).
+# Nothing inside these is edited by hand or picked (their content is not shown as text, or not editable) — but for a
+# drawing: an <svg>'s parts are picked, and its texts that hold only letters are typed (_drawn, _svg_text).
 OPAQUE = {
     "script", "style", "template", "noscript", "textarea", "select", "option", "title", "head", "iframe",
     "canvas", "video", "audio", "object", "svg", "math", "button", "input",
@@ -40,8 +44,8 @@ OPAQUE = {
 # Start tags that close an open element of the same group (the HTML rules for omitted end tags, the common ones).
 _IMPLIED_CLOSE = {
     "p": {"p"}, "li": {"li"}, "dt": {"dt", "dd"}, "dd": {"dt", "dd"}, "tr": {"tr", "td", "th"},
-    "td": {"td", "th"}, "th": {"td", "th"}, "option": {"option"}, "thead": {"tbody", "tfoot"},
-    "tbody": {"thead", "tbody", "tfoot"}, "tfoot": {"thead", "tbody"},
+    "td": {"td", "th"}, "th": {"td", "th"}, "option": {"option"}, "thead": {"tbody", "tfoot", "tr", "td", "th"},
+    "tbody": {"thead", "tbody", "tfoot", "tr", "td", "th"}, "tfoot": {"thead", "tbody", "tr", "td", "th"},
 }  # fmt: skip
 _BLOCK_STARTS = {
     "address", "article", "aside", "blockquote", "div", "dl", "fieldset", "figure", "footer", "form", "h1", "h2",
@@ -53,6 +57,11 @@ EMPTY_OK = {
 }  # fmt: skip
 HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 _BLANK = re.compile(r"(?:\s|<br\s*/?>)*", re.I)
+# One edit reads its source several times over (find the element, check it, number what comes after), and the redraw
+# that follows reads the new source again: what is read from a source — its elements, its folded view — is kept for
+# the last few sources. On a 5 MB deck that is most of the time a typing save and its redraw take. What is kept is
+# shared between callers: it is read, never changed.
+KEPT_SOURCES = 4
 TEXT_STAMP = "data-hpe-t"
 ELEMENT_STAMP = "data-hpe-e"
 _STAMPS = re.compile(r' data-hpe-[te]="\d+"')
@@ -76,7 +85,6 @@ class Node:
     start: int  # index of '<' of the start tag
     open_end: int  # index just after '>' of the start tag
     parent: int | None
-    depth: int
     close_start: int | None = None  # index of '</' of the end tag (None: void, or never closed)
     end: int | None = None  # index just after the end tag (void: = open_end)
     children: list[int] = field(default_factory=list)
@@ -106,10 +114,9 @@ class _Tree(HTMLParser):
 
     def _open(self, tag: str, raw: str, void: bool) -> None:
         at = self._at()
-        for name in _IMPLIED_CLOSE.get(tag, ()):  # <li> closes an open <li> of the same list, and so on
-            if self.stack and self.nodes[self.stack[-1]].tag == name:
-                self._close_top(at)
-                break
+        closes = _IMPLIED_CLOSE.get(tag, ())  # <li> closes an open <li> of the same list, and so on
+        while self.stack and self.nodes[self.stack[-1]].tag in closes:
+            self._close_top(at)
         if tag in _BLOCK_STARTS and self.stack and self.nodes[self.stack[-1]].tag == "p":
             self._close_top(at)  # a block start closes an open <p>
         parent = self.stack[-1] if self.stack else None
@@ -119,7 +126,6 @@ class _Tree(HTMLParser):
             start=at,
             open_end=at + len(raw),
             parent=parent,
-            depth=len(self.stack),
             opaque=bool(pnode and pnode.opaque) or tag in OPAQUE,
         )
         self.nodes.append(node)
@@ -172,7 +178,9 @@ class _Tree(HTMLParser):
     handle_charref = handle_entityref
 
 
+@lru_cache(maxsize=KEPT_SOURCES)
 def parse(src: str) -> list[Node]:
+    """The elements of the source, in source order. The list is kept and shared (KEPT_SOURCES): do not change it."""
     return _Tree(src).nodes
 
 
@@ -261,11 +269,9 @@ def _svg_part(nodes: list[Node], i: int) -> bool:
     return parent is not None and nodes[parent].opaque and _drawn(nodes, i)
 
 
-def elements(src: str, nodes: list[Node] | None = None) -> list[Element]:
-    """Elements inside <body> that can be picked: closed (or void), not inside script/style/... In source order.
-    A drawing (<svg>) is picked as a whole, and so is each of its parts — a text, a shape, a group — as PowerPoint
-    picks one shape of a drawing."""
-    nodes = nodes if nodes is not None else parse(src)
+@lru_cache(maxsize=KEPT_SOURCES)
+def _elements(src: str) -> tuple[Element, ...]:
+    nodes = parse(src)
     found = []
     for i, n in enumerate(nodes):
         if n.end is None or n.tag in ("html", "head", "body", "br", "wbr") or not _in_body(nodes, n):
@@ -273,7 +279,14 @@ def elements(src: str, nodes: list[Node] | None = None) -> list[Element]:
         if n.opaque and not _drawn(nodes, i):
             continue
         found.append(Element(i, n.tag, n.start, n.end, _key(src[n.start : n.end])))
-    return found
+    return tuple(found)
+
+
+def elements(src: str) -> list[Element]:
+    """Elements inside <body> that can be picked: closed (or void), not inside script/style/... In source order.
+    A drawing (<svg>) is picked as a whole, and so is each of its parts — a text, a shape, a group — as PowerPoint
+    picks one shape of a drawing."""
+    return list(_elements(src))
 
 
 # ── the preview copy ─────────────────────────────────────────────────
@@ -290,7 +303,7 @@ def stamp(src: str) -> tuple[str, list[str], list[Element]]:
     the pickable elements (in marker order). The markers never reach the document or a download."""
     nodes = parse(src)
     frags = fragments(src, nodes)
-    elems = elements(src, nodes)
+    elems = elements(src)
     marks: dict[int, str] = {}
     for n, f in enumerate(frags):
         at = _insert_at(nodes[f.node], src)
@@ -312,8 +325,9 @@ def unstamp(stamped: str) -> str:
 
 
 # ── writing an edited fragment back ──────────────────────────────────
-# What a person may put into a fragment by hand: formatting tags (no attributes), <br>, and any start tag that
-# was already in that fragment (kept byte for byte: a link, a styled span, a picture). Everything else becomes text.
+# What a person may put into a fragment by hand: formatting tags (no attributes), <br>, any start tag that was
+# already in that fragment (kept byte for byte: a link, a styled span, a picture), and what the toolbar makes (a
+# <span> with plain styles, an <a> to a safe address — clean_fragment). Everything else becomes text.
 _FORMAT = {
     "b": "b",
     "strong": "strong",
@@ -480,6 +494,18 @@ def _tag_end(start_tag: str) -> int:
     return end
 
 
+def _quoted(value: str) -> str:
+    """A value as it is written between double quotes: only what must be escaped there is (an apostrophe stays — a
+    style's 'Noto Sans KR' is not re-spelled when another declaration of that style changes)."""
+    return html.escape(value, quote=False).replace('"', "&quot;")
+
+
+def _attr(start_tag: str, name: str) -> str | None:
+    """The value of attribute name (lower case) of a start tag, entities resolved; None when it is not there. Read
+    the way the tag is parsed everywhere else here: any case, quoted or not, never from inside another value."""
+    return next((html.unescape(v or "") for a, v, _, _ in _attr_spans(start_tag) if a == name), None)
+
+
 def set_attr(start_tag: str, name: str, value: str | None) -> str:
     """The start tag with attribute name set to value (escaped, in double quotes), or removed (None). The other
     attributes stay as they were spelled."""
@@ -487,11 +513,11 @@ def set_attr(start_tag: str, name: str, value: str | None) -> str:
         if attr == name:
             if value is None:
                 return start_tag[:a] + start_tag[b:]
-            return start_tag[:a] + f' {name}="{html.escape(value, quote=True)}"' + start_tag[b:]
+            return start_tag[:a] + f' {name}="{_quoted(value)}"' + start_tag[b:]
     if value is None:
         return start_tag
     at = _tag_end(start_tag)
-    return start_tag[:at] + f' {name}="{html.escape(value, quote=True)}"' + start_tag[at:]
+    return start_tag[:at] + f' {name}="{_quoted(value)}"' + start_tag[at:]
 
 
 def set_style(start_tag: str, changes: dict[str, str | None]) -> str:
@@ -507,12 +533,8 @@ def set_style(start_tag: str, changes: dict[str, str | None]) -> str:
         if found:
             _, _, a, b = found[-1]
             if value is None:
-                if not style[a:b].rstrip().endswith(";") and not style[b:].strip():
-                    a = (
-                        style.rstrip()[:a].rstrip().rstrip(";").__len__()
-                        if style[:a].rstrip().endswith(";")
-                        else a
-                    )
+                if not style[a:b].rstrip().endswith(";"):
+                    a = len(style[:a].rstrip().rstrip(";"))
                 style = style[:a] + style[b:]
             else:
                 lead = re.match(r"\s*", style[a:b]).group(0)  # type: ignore[union-attr]
@@ -570,6 +592,7 @@ def clean_fragment(new: str, old: str, fonts: set[str] | None = None) -> str:
         for e in old_events
     }
     out: list[str] = []
+    br = kept.get(("br", ()), "<br>")
     stack: list[tuple[str, str | None]] = []  # (tag as parsed, tag written or None when dropped)
 
     def start_tag(tag: str, attrs: tuple) -> str | None:
@@ -594,17 +617,17 @@ def clean_fragment(new: str, old: str, fonts: set[str] | None = None) -> str:
             return set_style(raw, changes) if changes else raw
         if tag == "span" and set(given) <= {"style"}:
             props = clean_style(given.get("style") or "", fonts)
-            return f'<span style="{html.escape(_style_text(props), quote=True)}">' if props else None
+            return f'<span style="{_quoted(_style_text(props))}">' if props else None
         # what the browser's colour / size / typeface commands make: written as a <span style>
         if tag == "font":
             parts = [f"color: {given['color']}"] if given.get("color") else []
             if given.get("face"):
                 parts.append(f"font-family: {given['face']}")
             props = clean_style("; ".join([*parts, given.get("style") or ""]), fonts)
-            return f'<span style="{html.escape(_style_text(props), quote=True)}">' if props else None
+            return f'<span style="{_quoted(_style_text(props))}">' if props else None
         if tag == "a" and set(given) <= {"href"}:
             href = safe_href(given.get("href") or "")
-            return f'<a href="{html.escape(href, quote=True)}">' if href else None
+            return f'<a href="{_quoted(href)}">' if href else None
         if tag in _FORMAT and not given:
             return f"<{_FORMAT[tag]}>"
         return None
@@ -619,11 +642,10 @@ def clean_fragment(new: str, old: str, fonts: set[str] | None = None) -> str:
     if "\xa0" not in old:
         spelled.setdefault("\xa0", "&nbsp;")
 
+    table = str.maketrans({"&": "&amp;", "<": "&lt;", ">": "&gt;", **spelled})
+
     def text_out(t: str) -> str:
-        t = html.escape(t, quote=False)
-        for ch, ent in spelled.items():
-            t = t.replace(ch, ent)
-        return t
+        return t.translate(table)
 
     for e in _Events(new).events:
         if e[0] == "text":
@@ -632,12 +654,12 @@ def clean_fragment(new: str, old: str, fonts: set[str] | None = None) -> str:
             e = _unmarked(e)
             tag = e[1]
             if tag == "br":
-                out.append("<br>")
+                out.append(kept.get(("br", e[3]), br))
                 continue
             written = start_tag(tag, e[3])
             if written is None and tag in _LINE_BREAKS:
                 if out:
-                    out.append("<br>")
+                    out.append(br)
                 continue
             if written is not None:
                 out.append(written)
@@ -659,8 +681,8 @@ def clean_fragment(new: str, old: str, fonts: set[str] | None = None) -> str:
         if w:
             out.append(f"</{w}>")
     text = "".join(out)
-    while text.endswith("<br>") and not old.rstrip().endswith(("<br>", "<br/>", "<br />")):
-        text = text[: -len("<br>")]  # a trailing line break the editor added on its own
+    while text.endswith(br) and not old.rstrip().endswith(("<br>", "<br/>", "<br />")):
+        text = text[: -len(br)]  # a trailing line break the editor added on its own
     return text
 
 
@@ -687,7 +709,6 @@ def patch_fragment(src: str, n: int, old: str, new: str) -> str:
     return src[: f.inner] + cleaned + src[f.inner_end :]
 
 
-# ── element operations: up, down, duplicate, delete ──────────────────
 # ── typing a block, by its element number (the frame keeps typing while its saves go out) ──
 SPLIT_TAGS = {"p", "li", "div", "blockquote", "dd", "dt", "figcaption"} | HEADINGS
 RETAG = {"p"} | HEADINGS
@@ -705,6 +726,13 @@ _GENERIC_FONTS = {
 def document_fonts(src: str) -> list[str]:
     """Typefaces the document has: the ones it brings (@font-face, Google Fonts links), then the ones its CSS names.
     These are the ones a person may pick: the downloaded file uses them already."""
+    # read from the folded view: a typeface's own data: blob (megabytes inside an @font-face) says nothing here, and
+    # looking through it for the family name was most of the time a redraw of a big deck took
+    return list(_fonts(fold(src).view))
+
+
+@lru_cache(maxsize=KEPT_SOURCES)
+def _fonts(src: str) -> tuple[str, ...]:
     found: list[str] = []
     for m in _FONT_FACE.finditer(src):
         found.append(m.group(1).strip().strip("'\"").strip())
@@ -722,7 +750,7 @@ def document_fonts(src: str) -> list[str]:
     for name in found:
         if name and len(name) <= 60 and name.lower() not in {o.lower() for o in out}:
             out.append(name)
-    return out[:30]
+    return tuple(out[:30])
 
 
 @dataclass(frozen=True)
@@ -751,7 +779,7 @@ def _svg_text(nodes: list[Node], i: int) -> bool:
     return n.tag in SVG_TEXT and not n.children and n.close_start is not None and _svg_part(nodes, i)
 
 
-def _text_block(src: str, nodes: list[Node], e: Element) -> Node:
+def _text_block(nodes: list[Node], e: Element) -> Node:
     node = nodes[e.node]
     if _svg_text(nodes, e.node):
         return node
@@ -788,7 +816,7 @@ def patch_block(
     before = elements(src)
     e = locate_element(src, k, key)
     nodes = parse(src)
-    node = _text_block(src, nodes, e)
+    node = _text_block(nodes, e)
     old = src[node.open_end : node.close_start]
     cleaned = clean_fragment(new, old, set(document_fonts(src)))
     if _canon(cleaned) == _canon(old):
@@ -821,7 +849,7 @@ def split_block(
     before = elements(src)
     e = locate_element(src, k, key)
     nodes = parse(src)
-    node = _text_block(src, nodes, e)
+    node = _text_block(nodes, e)
     if node.tag not in SPLIT_TAGS:
         raise DocError("이 자리에서는 문단을 나눌 수 없습니다 — 줄 나누기(Shift+Enter)를 쓰세요.")
     old = src[node.open_end : node.close_start]
@@ -854,7 +882,7 @@ def join_blocks(src: str, k: int, key: str, merged: str) -> tuple[str, Written]:
     before = elements(src)
     e = locate_element(src, k, key)
     nodes = parse(src)
-    node = _text_block(src, nodes, e)
+    node = _text_block(nodes, e)
     pool = nodes[node.parent].children if node.parent is not None else []
     at = pool.index(e.node) if e.node in pool else -1
     prev = nodes[pool[at - 1]] if at > 0 else None
@@ -876,7 +904,8 @@ def join_blocks(src: str, k: int, key: str, merged: str) -> tuple[str, Written]:
     return out, _written(out, prev.start, before, node.end)  # type: ignore[arg-type]
 
 
-# ── properties of a picked element (Namo's 속성 dialog): only its start (and end) tag changes ──
+# ── properties of a picked element (Namo's 속성 dialog): only its start (and end) tag changes — and, for a
+#    picture's link, the <a> around it ──
 _LENGTH = re.compile(r"0|-?\d{1,4}(?:\.\d{1,3})?(?:em|rem|px|%)")
 # the parts of a drawing that are painted (their colours: fill, stroke). Not a group: what is in it has colours of
 # its own, which a colour given to the group does not change.
@@ -970,14 +999,9 @@ def set_props(
         start_tag = re.sub(r"^<[^\s/>]+", "<" + tag, start_tag)
         end_tag = f"</{tag}>"
         said.append("번호 목록" if tag == "ol" else "글머리 목록")
-    out = (
-        src[: node.start]
-        + start_tag
-        + src[node.open_end : node.close_start if end_tag else node.end]
-        + end_tag
-        + src[node.end :]
-    )  # type: ignore[index,misc]
-    at = node.start
+    edits: list[tuple[int, int, str]] = [(node.start, node.open_end, start_tag)]
+    if end_tag:
+        edits.append((node.close_start, node.end, end_tag))  # type: ignore[arg-type]
     if link is not None:
         if e.tag != "img":
             raise DocError("링크는 그림에만 여기서 겁니다 — 글에는 서식 도구 모음의 '링크'를 쓰세요.")
@@ -986,41 +1010,30 @@ def set_props(
             parent is not None
             and parent.tag == "a"
             and parent.close_start is not None
-            and not (src[parent.open_end : node.start] + src[node.end : parent.close_start]).strip()  # type: ignore[index]
+            and not (src[parent.open_end : node.start] + src[node.end : parent.close_start]).strip()
         )
-        delta = len(out) - len(src)
-        if alone:
-            p_start = src[parent.start : parent.open_end]  # type: ignore[union-attr]
-            if link:
-                href = safe_href(link)
-                if href is None:
-                    raise DocError("쓸 수 없는 링크 주소입니다.")
-                p_new = set_attr(p_start, "href", href)
-                out = out[: parent.start] + p_new + out[parent.open_end :]  # type: ignore[union-attr]
-                at += len(p_new) - len(p_start)
-                said.append(f"링크 {href[:60]}")
-            else:  # the link taken off: the <a> around the picture goes, the picture stays
-                close = parent.close_start + delta  # type: ignore[union-attr,operator]
-                out = out[:close] + out[parent.end + delta :]  # type: ignore[union-attr,operator]
-                out = out[: parent.start] + out[parent.open_end :]  # type: ignore[union-attr]
-                at -= parent.open_end - parent.start  # type: ignore[union-attr]
-                said.append("링크 없앰")
-        elif link:
-            href = safe_href(link)
-            if href is None:
-                raise DocError("쓸 수 없는 링크 주소입니다.")
-            opening = f'<a href="{html.escape(href, quote=True)}">'
-            end = node.end + delta  # type: ignore[operator]
-            out = out[:end] + "</a>" + out[end:]
-            out = out[: node.start] + opening + out[node.start :]
-            at += len(opening)
+        href = safe_href(link) if link else None
+        if link and href is None:
+            raise DocError("쓸 수 없는 링크 주소입니다.")
+        if alone and href:
+            edits.append(
+                (parent.start, parent.open_end, set_attr(src[parent.start : parent.open_end], "href", href))
+            )
+        elif alone:  # the link taken off: the <a> around the picture goes, the picture stays
+            edits += [(parent.start, parent.open_end, ""), (parent.close_start, parent.end, "")]
+            said.append("링크 없앰")
+        elif href:
+            edits += [(node.start, node.start, f'<a href="{_quoted(href)}">'), (node.end, node.end, "</a>")]
+        if href:
             said.append(f"링크 {href[:60]}")
+    out, where = _edit_all(src, edits)
     if out == src:
         return src, "", k
     did = f"<{e.tag}> 속성: " + ", ".join(said)
-    return out, did, _index_at(out, at)
+    return out, did, _index_at(out, where(node.start))
 
 
+# ── element operations: up, down, duplicate, delete ──────────────────
 ELEMENT_OPS = {"up": "위로 옮김", "down": "아래로 옮김", "dup": "하나 더 만듦", "del": "지움"}
 _DATA_URI = re.compile(r"data:[\w/+.-]+;base64,[A-Za-z0-9+/=\s]{40,}")
 _TAG = re.compile(r"<[^>]*>")
@@ -1073,7 +1086,7 @@ def describe_element(src: str, e: Element) -> dict:
 
 def _newline(src: str) -> str:
     """The line break a new line should use: CRLF in a file whose line breaks are all CRLF."""
-    return "\r\n" if "\r\n" in src and src.count("\r\n") == src.count("\n") else "\n"
+    return "\r\n" if pure_crlf(src) else "\n"
 
 
 def _own_line(src: str, start: int, end: int) -> tuple[int, int] | None:
@@ -1109,16 +1122,9 @@ def apply_element(src: str, k: int, key: str, op: str) -> tuple[str, str, int | 
         return src[: span[0]] + src[span[1] :], did, None
     if op == "dup":
         own = _own_line(src, e.start, e.end)
-        if own:
-            indent = src[own[0] : e.start]
-            new = src[: e.end] + _newline(src) + indent + outer + src[e.end :]
-        else:
-            new = src[: e.end] + outer + src[e.end :]
-        return (
-            new,
-            did,
-            _index_at(new, e.end + (len(_newline(src)) + len(src[own[0] : e.start]) if own else 0)),
-        )
+        lead = _newline(src) + src[own[0] : e.start] if own else ""  # on a line of its own: so is the copy
+        new = src[: e.end] + lead + outer + src[e.end :]
+        return new, did, _index_at(new, e.end + len(lead))
     sibs = _siblings(nodes, e.node)
     at = sibs.index(e.node)
     other = at - 1 if op == "up" else at + 1
@@ -1162,6 +1168,7 @@ def _size(n: int) -> str:
     return f"{n / 1024:.0f}KB" if n >= 1024 else f"{n}B"
 
 
+@lru_cache(maxsize=KEPT_SOURCES)
 def fold(src: str) -> Folded:
     blobs: list[str] = []
     tokens: list[str] = []
@@ -1205,13 +1212,10 @@ class Unit:
 _UNIT_TAGS = {"section", "article", "div", "aside", "main", "li", "figure"}
 _UNIT_WORDS = re.compile(r"slide|card|page|step|scene", re.I)
 _HEADING = re.compile(r"<(h[1-6])\b[^>]*>([\s\S]*?)</\1>", re.I)
-_CLASS = re.compile(r"""\sclass\s*=\s*["']([^"']*)["']""")
-_ID = re.compile(r"""\sid\s*=\s*["']([^"']*)["']""")
 
 
 def _first_class(start_tag: str) -> str:
-    m = _CLASS.search(start_tag)
-    return m.group(1).split()[0] if m and m.group(1).split() else ""
+    return ((_attr(start_tag, "class") or "").split() or [""])[0]
 
 
 def units(src: str, nodes: list[Node] | None = None) -> list[Unit]:
@@ -1258,12 +1262,12 @@ def outline(src: str) -> str:
     for n in nodes:
         if n.tag in ("style", "script") and n.closed:
             start_tag = src[n.start : n.open_end]
-            ext = re.search(r"""\ssrc\s*=\s*["']([^"']+)""", start_tag)
+            ext = _attr(start_tag, "src")
             body = src[n.open_end : n.close_start or n.end]
             shown = len(fold(body).view)
             lines.append(
                 f"<{n.tag}> {line_of(src, n.start)}-{line_of(src, n.end)}줄"  # type: ignore[arg-type]
-                + (f" 바깥 파일 {ext.group(1)}" if ext else f" {_size(shown)}")
+                + (f" 바깥 파일 {ext}" if ext else f" {_size(shown)}")
                 + (f"(접기 전 {_size(len(body))})" if shown != len(body) else "")
             )
     for m in re.finditer(r"""<link\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>""", src, re.I):
@@ -1278,10 +1282,10 @@ def outline(src: str) -> str:
         )
         for u in found:
             tag = src[nodes[u.node].start : nodes[u.node].open_end]
-            ident = _ID.search(tag)
+            ident = _attr(tag, "id")
             lines.append(
                 f"  [{u.n}] {line_of(src, u.start)}-{line_of(src, u.end)}줄"
-                + (f" #{ident.group(1)}" if ident else "")
+                + (f" #{ident}" if ident else "")
                 + f" {u.label}"
             )
     else:
@@ -1326,6 +1330,13 @@ def read_lines(src: str, start: int | None = None, end: int | None = None) -> st
     for i in range(a, b + 1):
         line = f"{i}| {view_lines[i - 1]}"
         if used + len(line) > READ_MAX:
+            if not out:  # this one line is longer than a read: its head, and how to see the rest
+                out.append(line[:READ_MAX])
+                out.append(
+                    f"…({i}줄은 {len(view_lines[i - 1]):,}자라 앞 {READ_MAX:,}자만 보였습니다 — 뒷부분은 html_search 로 "
+                    f"찾아 그 둘레를 보세요. 다음 줄은 start={i + 1})"
+                )
+                break
             out.append(f"…(여기까지 {READ_MAX:,}자 — 이어서 읽으려면 start={i})")
             break
         out.append(line)
@@ -1530,9 +1541,6 @@ def apply_edits(src: str, edits, node: str | None = None) -> tuple[str, list[str
 
 
 # ── swapping a picture ───────────────────────────────────────────────
-_SRC_ATTR = re.compile(r"""(\ssrc\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)""", re.I)
-
-
 def set_image_src(src: str, k: int, key: str, new_src: str) -> tuple[str, str]:
     """Put a new address (a data: URI or a relative path) into the src of picked element k, an <img>.
     Only the value of src changes; the rest of the tag stays as written. → (new source, what was done)."""
@@ -1541,17 +1549,20 @@ def set_image_src(src: str, k: int, key: str, new_src: str) -> tuple[str, str]:
         raise DocError("그림(<img>)을 골라야 바꿀 수 있습니다.")
     if '"' in new_src or "<" in new_src or ">" in new_src:
         raise DocError("그림 주소가 올바르지 않습니다.")
-    nodes = parse(src)
-    start_tag = src[e.start : nodes[e.node].open_end]
-    m = _SRC_ATTR.search(start_tag)
-    if m:
-        new_tag = start_tag[: m.start(2)] + f'"{new_src}"' + start_tag[m.end(2) :]
-    else:
-        at = _insert_at(nodes[e.node], src) - e.start
-        new_tag = start_tag[:at] + f' src="{new_src}"' + start_tag[at:]
-    alt = re.search(r"""\salt\s*=\s*["']([^"']*)""", start_tag)
-    did = f"<img> '{alt.group(1)[:40] if alt and alt.group(1) else '그림'}' 그림 바꿈"
-    return src[: e.start] + new_tag + src[nodes[e.node].open_end :], did
+    open_end = parse(src)[e.node].open_end
+    start_tag = src[e.start : open_end]
+    new_tag = None
+    for name, value, _, b in _attr_spans(start_tag):
+        if name == "src" and value is not None:
+            at = (
+                b - len(value) - 2 * (start_tag[b - 1] in "'\"")
+            )  # where the value starts, its quotes included
+            new_tag = start_tag[:at] + f'"{new_src}"' + start_tag[b:]
+            break
+    if new_tag is None:
+        new_tag = set_attr(start_tag, "src", new_src)
+    did = f"<img> '{(_attr(start_tag, 'alt') or '그림')[:40]}' 그림 바꿈"
+    return src[: e.start] + new_tag + src[open_end:], did
 
 
 def _not_in_drawing(nodes: list[Node], e: Element) -> None:
@@ -1784,14 +1795,9 @@ def table_op(src: str, k: int, key: str, op: str) -> tuple[str, str, int | None]
 
 
 # ── the same element in a later version (the preview was drawn from an older one) ──
-MAP_BLOCK_MAX = 60000  # characters of a changed run compared letter by letter
-
-
-def _line_starts(text: str) -> list[int]:
-    starts = [0]
-    for m in re.finditer("\n", text):
-        starts.append(m.end())
-    return starts
+MAP_BLOCK_MAX = (
+    60000  # characters of a changed run still looked into (tag by tag, then letters up to MAP_CHARS)
+)
 
 
 def _common_prefix(a: str, b: str) -> int:
@@ -1888,15 +1894,10 @@ def map_element(old: str, new: str, k: int, key: str) -> tuple[int, str] | None:
     is not sure: an element with an identical twin in the old version (the same footer on every slide), or a found
     element that changed and no longer reads like the one clicked — the person then clicks again in the new version."""
     olds = elements(old)
-    if 0 <= k < len(olds) and olds[k].key == key:
-        e = olds[k]
-    else:
-        same = [x for x in olds if x.key == key]
-        if len(same) != 1:
-            return None
-        e = same[0]
-    if sum(1 for x in olds if x.key == e.key) > 1:
+    same = [x for x in olds if x.key == key]
+    if len(same) != 1:
         return None
+    e = same[0]
     # both of its edges must survive, and the element found must run between them: a removed paragraph whose "<p" lines
     # up with the next paragraph's tag is not taken for it
     start, last = map_position(old, new, e.start), map_position(old, new, e.end - 1)
@@ -1957,43 +1958,39 @@ def source_view(src: str) -> str:
 
 
 def apply_source(src: str, text: str) -> tuple[str, list[str]]:
-    """The HTML tab's text (as source_view showed it, then edited) → (new source, what changed). Raises EditError
-    for a placeholder that was changed or invented."""
     import difflib
 
     folded = fold(src)
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    unfold(text, folded)  # every placeholder must be one fold() made (raises otherwise)
-    old_lines = folded.view.replace("\r\n", "\n").split("\n")
-    src_lines = src.split("\n")  # a CRLF line keeps its "\r" at the end here
+    unfold(text, folded)
+    pieces = re.split(r"(\r\n|\r|\n)", src)
+    bodies, breaks = pieces[0::2], pieces[1::2]  # line i ends with breaks[i]; the last line has none
+    old_lines = re.split(r"\r\n|\r|\n", folded.view)
     new_lines = text.split("\n")
-    if len(src_lines) != len(old_lines):  # cannot happen: folding never adds or removes a line break
-        raise EditError("소스를 줄로 맞추지 못했습니다.")
-    crlf = sum(1 for line in src_lines[:-1] if line.endswith("\r")) > (len(src_lines) - 1) / 2
+    usual = Counter(breaks).most_common(1)[0][0] if breaks else "\n"
+
+    def near(i: int) -> str:
+        return breaks[min(i, len(breaks) - 1)] if breaks else usual
 
     def back(line: str) -> str:
         return PLACEHOLDER.sub(lambda m: folded.blobs[int(m.group(1))], line)
 
-    out: list[str] = []
+    out: list[tuple[str, str]] = []
     said: list[str] = []
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
         None, old_lines, new_lines, autojunk=False
     ).get_opcodes():
         if tag == "equal":
-            out.extend(src_lines[i1:i2])
+            out.extend((bodies[i], near(i)) for i in range(i1, i2))
             continue
-        near = src_lines[i1] if i1 < len(src_lines) - 1 else (src_lines[i1 - 1] if i1 > 0 else "")
-        cr = "\r" if (near.endswith("\r") if near else crlf) else ""
-        for k, line in enumerate(new_lines[j1:j2]):
-            last = j1 + k == len(new_lines) - 1
-            out.append(back(line) + ("" if last else cr))
+        out.extend((back(line), near(i1)) for line in new_lines[j1:j2])
         if i2 > i1 and j2 > j1:
             said.append(f"{i1 + 1}–{i2}줄을 고침" if i2 - i1 > 1 else f"{i1 + 1}줄을 고침")
         elif j2 > j1:
             said.append(f"{i1}줄 뒤에 {j2 - j1}줄 넣음")
         else:
             said.append(f"{i1 + 1}–{i2}줄 지움" if i2 - i1 > 1 else f"{i1 + 1}줄 지움")
-    new = "\n".join(out)
+    new = "".join(body + br for body, br in out[:-1]) + (out[-1][0] if out else "")
     return (src, []) if new == src else (new, said)
 
 

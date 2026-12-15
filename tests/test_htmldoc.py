@@ -1053,3 +1053,96 @@ def test_a_drawings_part_is_moved_and_coloured_and_nothing_is_put_into_it():
     ks, es = _el(DRAWING, "svg", "누적")
     out2, _, _ = htmldoc.insert_after(DRAWING, ks, es.key, "p")  # after the drawing itself: as before
     assert "</svg><p>" in out2.replace("\n", "")
+
+
+# ── spellings at the edges: what a review of the engine found (2026-12-15) ──
+def _nth(src: str, tag: str, nth: int = 0):
+    found = [(k, e) for k, e in enumerate(htmldoc.elements(src)) if e.tag == tag]
+    return found[nth]
+
+
+def test_changing_one_declaration_does_not_respell_the_others():
+    tag = "<p style=\"font-family: 'Noto Sans KR', sans-serif; color: red\">"
+    assert htmldoc.set_style(tag, {"color": "#00f"}) == (
+        "<p style=\"font-family: 'Noto Sans KR', sans-serif; color: #00f\">"
+    )
+    src = f"<body>{tag}글</p></body>"
+    k, e = _nth(src, "p")
+    out, _, _ = htmldoc.set_props(src, k, e.key, {"translate": "10px 5px"})
+    assert out == src.replace("color: red", "color: red; translate: 10px 5px")
+    # a value that needs it is still escaped, and a quote inside stays inside
+    assert htmldoc.set_attr('<img src="a.png">', "alt", 'a "b" & <c>') == (
+        '<img src="a.png" alt="a &quot;b&quot; &amp; &lt;c&gt;">'
+    )
+
+
+def test_rows_and_cells_without_end_tags_are_rows_of_their_own():
+    src = "<body><table>\n<tr><td>a<td>b\n<tr><td>c<td>d\n</table></body>"
+    nodes = htmldoc.parse(src)
+    rows = [n for n in nodes if n.tag == "tr"]
+    table = next(i for i, n in enumerate(nodes) if n.tag == "table")
+    assert [r.parent for r in rows] == [table, table]  # the second row is not inside the first
+    k, e = _nth(src, "td")  # the cell 'a'
+    out, _, _ = htmldoc.table_op(src, k, e.key, "row_del")
+    assert out == "<body><table>\n<tr><td>c<td>d\n</table></body>"
+    # a body after rows that were left open closes them too
+    nodes = htmldoc.parse("<table><thead><tr><th>h<tbody><tr><td>x</table>")
+    assert [n.tag for n in nodes if n.parent == 0] == ["thead", "tbody"]
+
+
+def test_a_letter_the_source_spelled_as_an_entity_does_not_break_the_other_entities():
+    old = "m&#97;il"
+    assert htmldoc.clean_fragment("mail a &amp; b", old) == "m&#97;il &#97; &amp; b"
+    assert htmldoc.clean_fragment("x; &nbsp;y", "x&#59;") == "x&#59; &nbsp;y"
+
+
+def test_typing_keeps_the_blocks_own_spelling_of_a_line_break():
+    old = "one<br />two<br />three"
+    assert htmldoc.clean_fragment("one<br>two<br>three!", old) == "one<br />two<br />three!"
+    assert htmldoc.clean_fragment("one<br>two<div>new line</div>", "one<br/>two") == "one<br/>two<br/>new line"
+    assert htmldoc.clean_fragment("a<br>b", "a") == "a<br>b"  # none in the block: the plain spelling
+
+
+def test_the_html_tab_keeps_crlf_when_a_line_is_added_at_the_end_and_leaves_a_lone_cr_alone():
+    src = "<p>a</p>\r\n<p>b</p>"
+    out, said = htmldoc.apply_source(src, "<p>a</p>\n<p>b</p>\n<p>c</p>")
+    assert out == "<p>a</p>\r\n<p>b</p>\r\n<p>c</p>" and said == ["2줄 뒤에 1줄 넣음"]
+    old_mac = "<p>a</p>\r<p>b</p>\n<p>c</p>"
+    assert htmldoc.apply_source(old_mac, "<p>a</p>\n<p>b</p>\n<p>c</p>") == (old_mac, [])
+    out, _ = htmldoc.apply_source(old_mac, "<p>a</p>\n<p>B</p>\n<p>c</p>")
+    assert out == "<p>a</p>\r<p>B</p>\n<p>c</p>"
+
+
+def test_attributes_are_read_in_any_case_quoted_or_not_and_never_from_inside_another_value():
+    deck = '<body><DIV CLASS="slide">1</DIV><div class=slide id=two>2</div><div CLASS="nav">n</div></body>'
+    assert [deck[u.start : u.start + 4].lower() for u in htmldoc.units(deck)] == ["<div", "<div"]
+    assert len(htmldoc.units(deck)) == 2  # the nav is not a slide
+    assert "#two" in htmldoc.outline(deck)
+    src = '<body><img alt="old src=x.png shown" src="a.png"></body>'
+    k, e = _nth(src, "img")
+    out, did = htmldoc.set_image_src(src, k, e.key, "new.png")
+    assert out == '<body><img alt="old src=x.png shown" src="new.png"></body>' and "old src=x.png shown" in did
+    src = "<body><img SRC='a.png' alt=x></body>"
+    k, e = _nth(src, "img")
+    assert htmldoc.set_image_src(src, k, e.key, "n.png")[0] == '<body><img SRC="n.png" alt=x></body>'
+    assert "app.js" in htmldoc.outline("<html><body><script src=app.js></script><p>x</p></body></html>")
+
+
+def test_a_line_longer_than_one_read_shows_its_head_and_the_way_on():
+    src = "<html><body>\n<p>" + "가나다라 " * 12000 + "</p>\n<p>끝</p></body></html>"
+    text = htmldoc.read_lines(src, 2)
+    assert text.startswith("2| <p>가나다라 ") and len(text) <= htmldoc.READ_MAX + 200
+    assert "start=3" in text and "html_search" in text
+    assert htmldoc.read_lines(src, 3).startswith("3| <p>끝</p>")
+
+
+def test_what_is_read_from_a_source_is_kept_and_a_changed_source_is_read_anew():
+    a = "<body><p>하나</p><p>둘</p></body>"
+    assert htmldoc.parse(a) is htmldoc.parse("".join([a[:5], a[5:]]))  # the same text, another object
+    k, e = _nth(a, "p")
+    out, w = htmldoc.patch_block(a, k, e.key, "하나!")
+    assert out == "<body><p>하나!</p><p>둘</p></body>" and w.key == htmldoc.elements(out)[k].key
+    assert [x.tag for x in htmldoc.elements(a)] == ["p", "p"] and htmldoc.elements(a)[k].key == e.key
+    got = htmldoc.elements(a)
+    got.clear()  # a caller's list is its own
+    assert len(htmldoc.elements(a)) == 2
