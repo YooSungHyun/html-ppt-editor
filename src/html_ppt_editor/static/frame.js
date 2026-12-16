@@ -24,6 +24,11 @@
   var editing = null; // the open text: {el, base (its content when opened), shown, align, tag}
   var boxes = {}; // scrolled elements: k -> {k, key, l, t}
 
+  // Listening in front of the page's own handlers (the hook at the start of <head> was there first): "w" in the place of
+  // the window's capturing listeners, "d" of the document's, which stopPropagation() in a "w" one keeps from running.
+  // What is stopped here the page never sees — not even one that catches every click or key on its window.
+  var ON = window.__HPE_ON__ || function (at, type, fn) { (at === "w" ? window : document).addEventListener(type, fn, true); };
+
   function say(kind, data) {
     data = data || {};
     data.hpe = 1;
@@ -52,7 +57,9 @@
     // (The preview tab leaves the page as it is.)
     "html.hpe-edit [data-hpe-t],html.hpe-edit [data-hpe-t] *,html.hpe-edit [data-hpe-y],html.hpe-edit [data-hpe-y] *," +
     "html.hpe-edit img[data-hpe-e],html.hpe-edit svg [data-hpe-e]{pointer-events:auto!important}" +
-    "html.hpe-hit *{pointer-events:auto!important}" +
+    // (a frame or a player would keep the click to itself: it is picked as a whole, see `under`)
+    "html.hpe-edit iframe[data-hpe-e],html.hpe-edit video[data-hpe-e],html.hpe-edit audio[data-hpe-e],html.hpe-edit object[data-hpe-e]{pointer-events:none!important}" +
+    "html.hpe-hit.hpe-hit.hpe-hit *{pointer-events:auto!important}" +
     // (while the caret is put at the pointer: only the open text is hit, not a text of a slide faded out above it)
     "html.hpe-caret.hpe-edit *{pointer-events:none!important}" +
     "html.hpe-caret.hpe-edit .hpe-editing,html.hpe-caret.hpe-edit .hpe-editing *{pointer-events:auto!important}";
@@ -132,12 +139,46 @@
   // text, and a text the page has faded out (opacity 0, a slide not shown) may lie over the one shown. The elements
   // under the pointer are then looked up with pointer events on, among what can be seen and above what the page itself
   // hit: the text whose letters are under the pointer; on a bare spot, failing that, the topmost element there.
+  // The same for a pane of glass: an empty, see-through box laid over the page (a deck's "click here to go on" zones, a
+  // link stretched over its whole card) does not keep the text or the picture under it from being clicked. And a frame
+  // or a player, which would not pass the click on, is found here as well.
+  var EMBED = { IFRAME: 1, VIDEO: 1, AUDIO: 1, OBJECT: 1 };
+  function lettersAt(el, x, y) {
+    // the text written directly in el whose letters are at that place
+    for (var c = el.firstChild; c; c = c.nextSibling) {
+      if (c.nodeType !== 3 || !c.data.trim()) continue;
+      var r = document.createRange();
+      r.selectNodeContents(c);
+      var rects = r.getClientRects();
+      for (var i = 0; i < rects.length; i++) {
+        var q = rects[i];
+        if (x >= q.left - 2 && x <= q.right + 2 && y >= q.top && y <= q.bottom) return c;
+      }
+    }
+    return null;
+  }
+  function glass(el, x, y) {
+    if (el === document.body || el === root || EMBED[tagOf(el)] || /^(IMG|CANVAS|INPUT|SELECT|TEXTAREA)$/.test(tagOf(el)) || tagOf(el) === "SVG" || drawn(el)) return false;
+    var rects = el.getClientRects();
+    var inside = Array.prototype.some.call(rects, function (q) { return x >= q.left - 2 && x <= q.right + 2 && y >= q.top - 2 && y <= q.bottom + 2; });
+    if (!inside) return rects.length > 0; // (hit by something of it drawn elsewhere: a stretched ::after)
+    if (el.textContent.trim() || el.querySelector("img,svg,video,canvas,iframe,input")) return false;
+    var cs = getComputedStyle(el);
+    if (!/^(absolute|fixed|sticky)$/.test(cs.position)) return false;
+    return (
+      /^(transparent|rgba\(.*, 0\))$/.test(cs.backgroundColor) && cs.backgroundImage === "none" && cs.boxShadow === "none" &&
+      !(parseFloat(cs.borderTopWidth) + parseFloat(cs.borderRightWidth) + parseFloat(cs.borderBottomWidth) + parseFloat(cs.borderLeftWidth)) &&
+      /^(none|normal)$/.test(getComputedStyle(el, "::before").content) && /^(none|normal)$/.test(getComputedStyle(el, "::after").content)
+    );
+  }
   function under(ev) {
     var t = ev.target;
     if (!t || t.nodeType !== 1 || ev.clientX == null || !document.elementsFromPoint) return t;
     // a text (or a drawing's part) that cannot be seen took the click: as if nothing had
     var hidden = (!!textBlock(t) || drawn(t)) && !seen(t);
-    if (textBlock(t) && !hidden) return t;
+    var pane = !hidden && glass(t, ev.clientX, ev.clientY);
+    if (textBlock(t) && !hidden && !pane) return t;
+    if (!hidden && !pane && lettersAt(t, ev.clientX, ev.clientY) && seen(t)) return t;
     var bare = hidden || t === document.body || t === root;
     root.classList.add("hpe-hit");
     var stack = document.elementsFromPoint(ev.clientX, ev.clientY);
@@ -145,10 +186,12 @@
     var thing = null;
     for (var i = 0; i < stack.length; i++) {
       var el = stack[i];
+      if (pane && el === t) continue;
       if ((el === t && !hidden) || el === document.body || el === root) break;
       if (!seen(el)) continue;
       var b = textBlock(el);
-      if (b && overText(b, ev.clientX, ev.clientY)) return el;
+      if ((b && overText(b, ev.clientX, ev.clientY)) || lettersAt(el, ev.clientX, ev.clientY)) return el;
+      if ((EMBED[tagOf(el)] || (pane && el.tagName === "IMG")) && el.hasAttribute("data-hpe-e")) return el;
       if (bare && !thing && (b || stampOf(el, "data-hpe-e"))) thing = el;
     }
     var got = thing || t;
@@ -543,11 +586,159 @@
       },
     });
   }
+  // ── text that is no block of its own ───────────────────────────────
+  // Loose text stands beside other things in its box (a title with an icon in it, an item with a list under it): what
+  // stands between two of them is typed in as one run (htmldoc.runs). Made text was put on the screen by the page's
+  // scripts: the server looks for where it is written in the source (scripted.py), and only its letters are typed.
+  // Either is put in an element of ours while it is open, and taken out of it again when it closes.
+  var RUNS = {}; // element marker (-1: the body) -> its runs, in order
+  (S.runs || []).forEach(function (r, n) { (RUNS[r.h] = RUNS[r.h] || []).push({ n: n, src: r.src }); });
+  var INLINE = {};
+  (S.inline || []).forEach(function (t) { INLINE[t.toUpperCase()] = 1; });
+  var asking = null; // the made text the server is looking for
+  var askSeq = 0;
+  function plain(text) { return text.replace(/[\s\u00a0\u200b]+/g, " ").trim(); }
+  function textOf(source) {
+    var t = document.createElement("template");
+    t.innerHTML = source;
+    return plain(t.content.textContent);
+  }
+  function inlineOnly(el) {
+    return !!INLINE[tagOf(el)] && !drawn(el) && !el.hasAttribute("data-hpe") && Array.prototype.every.call(el.children, inlineOnly);
+  }
+  function runsIn(host) {
+    // the loose text of a box as the screen has it, run by run, counted as in the source
+    var out = [], cur = [];
+    function end() {
+      if (cur.some(function (n) { return n.nodeType === 3 && n.data.trim(); })) out.push(cur);
+      cur = [];
+    }
+    Array.prototype.forEach.call(host.childNodes, function (n) {
+      if (n.nodeType === 3 || (n.nodeType === 1 && inlineOnly(n))) cur.push(n);
+      else end();
+    });
+    end();
+    return out;
+  }
+  function runOf(node) {
+    // the run a text on the screen belongs to: {host, nodes, run}; null when the source has none like it there
+    for (var h = node.parentElement; h; h = h.parentElement) {
+      var list = RUNS[h === document.body ? -1 : h.getAttribute("data-hpe-e")];
+      if (list) {
+        var here = runsIn(h), i = -1;
+        here.forEach(function (nodes, j) { if (nodes.some(function (n) { return n.contains(node); })) i = j; });
+        if (i < 0) return null;
+        var shown = plain(here[i].map(function (n) { return n.textContent; }).join(""));
+        var same = list.filter(function (r) { return textOf(r.src) === shown; });
+        var run = here.length === list.length && same.indexOf(list[i]) >= 0 ? list[i] : same.length === 1 ? same[0] : null;
+        return run ? { host: h, nodes: here[i], run: run } : null;
+      }
+      if (!INLINE[tagOf(h)]) return null;
+    }
+    return null;
+  }
+  function altered(block, letters) {
+    // are the letters clicked in this text a script's, not the source's own (a number counted up, a title filled in)?
+    if (known.has(block) || !block.hasAttribute("data-hpe-t") || (editing && editing.el === block)) return false;
+    var own = textOf(FR[+block.getAttribute("data-hpe-t")] || "");
+    return plain(block.textContent) !== own && own.indexOf(plain(letters.data)) < 0;
+  }
+  function openLoose(at, x, y) {
+    var w = document.createElement("hpe-run");
+    w.style.cssText = "all:unset";
+    var first = at.nodes[0], last = at.nodes[at.nodes.length - 1];
+    var lead = first.nodeType === 3 ? /^\s*/.exec(first.data)[0] : "", trail = last.nodeType === 3 ? /\s*$/.exec(last.data)[0] : "";
+    var box = first.parentNode;
+    var blanks = [document.createTextNode(lead), document.createTextNode(trail)];
+    box.insertBefore(blanks[0], first);
+    box.insertBefore(w, first);
+    box.insertBefore(blanks[1], first);
+    at.nodes.forEach(function (n) { box.removeChild(n); });
+    if (at.made) w.textContent = plain(first.data);
+    else w.innerHTML = at.run.src;
+    at.blanks = blanks;
+    editing = { el: w, base: w.innerHTML, shown: "", ids: [], align: undefined, tag: null, loose: at };
+    w.classList.add("hpe-editing");
+    w.contentEditable = at.made ? "plaintext-only" : "true";
+    w.focus({ preventScroll: true });
+    caretAt(x, y);
+    aheadMark = null;
+    say("editing", { on: true, fonts: S.fonts || [], focused: true, loose: true });
+    if (at.made) say("hint", { text: "스크립트가 만든 글: 글자만 고칩니다. Enter 로 저장, Esc 로 취소" });
+    tellState();
+  }
+  function closeLoose(e, keep) {
+    var at = e.loose, w = e.el, html = inner(w), text = plain(w.textContent);
+    if (keep && at.made && !text) {
+      say("hint", { text: "빈 글은 쓰지 않았습니다 — 지우려면 Claude 에게 시키세요." });
+      keep = false;
+    }
+    if (w.isConnected) {
+      if (keep && !at.made) {
+        if (blank(w)) w.parentNode.removeChild(w);
+        else unwrap(w);
+      } else {
+        if (keep) at.nodes[0].data = at.blanks[0].data + text + at.blanks[1].data; // (until the new version is drawn)
+        at.nodes.forEach(function (n) { w.parentNode.insertBefore(n, w); });
+        at.blanks.concat(w).forEach(function (n) { if (n.parentNode) n.parentNode.removeChild(n); });
+      }
+    }
+    if (!keep) return;
+    if (at.made) save({
+      op: "made",
+      text: function () { return text; },
+      body: function () { return Object.assign({ new: text }, at.made); },
+      done: function () {},
+    });
+    else save({
+      op: "run",
+      text: function () { return text; },
+      body: function () { return { n: at.run.n, old: at.run.src, new: html }; },
+      done: function (d) {
+        at.run.src = d.src;
+        if (!d.src) Object.keys(RUNS).forEach(function (h) { RUNS[h] = RUNS[h].filter(function (r) { return r !== at.run; }); });
+        renumber(d.block);
+        if (!d.block || d.block.k < 0) return;
+        known.set(at.host, { k: d.block.k, key: d.block.key, v: d.v });
+        adopt(at.host, d.block.inner, d.v);
+        adoptAround(at.host, d.block.outer, d.v);
+      },
+    });
+  }
+  function askMade(node, x, y, otherwise) {
+    // (otherwise: what to do when it is not found)
+    var near = [], host = stampOf(node, "data-hpe-e"), id = host ? ident(host) : null;
+    ["previousNode", "nextNode"].forEach(function (way) {
+      var walk = document.createTreeWalker(document.body || root, NodeFilter.SHOW_TEXT);
+      walk.currentNode = node;
+      for (var n, i = 0; i < 4 && (n = walk[way]()); ) {
+        if (!n.data.trim() || /^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(tagOf(n.parentElement))) continue;
+        near.push(plain(n.data).slice(0, 200));
+        i++;
+      }
+    });
+    asking = { id: ++askSeq, node: node, x: x, y: y, otherwise: otherwise, made: { text: plain(node.data), near: near, k: id ? id.k : null, key: id ? id.key : "" } };
+    say("made", { id: asking.id, what: asking.made, quiet: !!otherwise });
+  }
+  function madeFound(m) {
+    var a = asking;
+    if (!a || a.id !== m.id) return;
+    asking = null;
+    if (!editMode || editing || !a.node.isConnected) return;
+    if (m.ok && !waiting && !closing) openLoose({ host: stampOf(a.node, "data-hpe-e"), nodes: [a.node], made: a.made }, a.x, a.y);
+    else if (!m.ok && a.otherwise) a.otherwise();
+  }
+
   function closeText(save_, keepGoing) {
     if (!editing) return;
     var e = editing;
     editing = null;
     lastRange = null;
+    if (e.loose) {
+      closeLoose(e, save_ && changed(e));
+      if (!keepGoing) textClosed();
+      return;
+    }
     e.el.removeAttribute("contenteditable");
     e.el.classList.remove("hpe-editing", "hpe-around");
     if (save_ && changed(e)) saveBlock(e.el, e.align, e.tag);
@@ -555,11 +746,12 @@
       putBack(e);
       if (e.align !== undefined || e.tag) say("redraw", {}); // what the toolbar changed on the block: drawn again
     } else if (e.el.innerHTML !== e.shown && !known.has(e.el) && !e.el.hasAttribute("data-hpe-y")) putBack(e);
-    if (!keepGoing) {
-      session = false;
-      say("editing", { on: false });
-      settle();
-    }
+    if (!keepGoing) textClosed();
+  }
+  function textClosed() {
+    session = false;
+    say("editing", { on: false });
+    settle();
   }
   function lineBreak() {
     document.execCommand("insertLineBreak") || document.execCommand("insertHTML", false, "<br>");
@@ -725,7 +917,8 @@
     var all = Array.prototype.filter.call(document.querySelectorAll("[data-hpe-t],[data-hpe-y]"), function (el) {
       return el.getClientRects().length > 0;
     });
-    var next = all[all.indexOf(editing.el) + step];
+    var here = editing.loose ? all.filter(function (el) { return editing.el.compareDocumentPosition(el) & (step > 0 ? 4 : 2); }) : null;
+    var next = here ? here[step > 0 ? 0 : here.length - 1] : all[all.indexOf(editing.el) + step];
     if (!next) return;
     if (waiting) return reopenLater(next, { where: step > 0 ? "start" : "end" });
     closeText(true, true);
@@ -800,6 +993,10 @@
     if (!editing) return;
     if (name === "save") return closeText(true);
     if (name === "cancel") return closeText(false);
+    if (editing.loose && (editing.loose.made || name === "align" || name === "block")) {
+      say("hint", { text: editing.loose.made ? "스크립트가 만든 글에는 글자만 쓸 수 있습니다." : "한 상자에 다른 것과 함께 든 글입니다 — 정렬은 그 상자를 골라 '속성'에서 바꿉니다." });
+      return;
+    }
     var el = editing.el;
     // the selection to work on: the one in the text now (kept while the toolbar had the focus), else the last one seen
     var sel = getSelection();
@@ -870,16 +1067,20 @@
     if (sel.rangeCount && editing.el.contains(sel.getRangeAt(0).commonAncestorContainer)) lastRange = sel.getRangeAt(0).cloneRange();
     tellState();
   });
-  document.addEventListener(
-    "input",
-    function (ev) {
-      if (editing && editing.el.contains(ev.target)) {
-        session = true;
-        tellDirty();
-      }
-    },
-    true
-  );
+  ON("d", "input", function (ev) {
+    if (editing && editing.el.contains(ev.target)) {
+      session = true;
+      tellDirty();
+    }
+  });
+  // what the page does on these is not for the text being typed in (a page that forbids selecting, dragging, copying)
+  ["keypress", "keyup", "beforeinput", "input", "copy", "cut", "selectstart", "dragstart"].forEach(function (type) {
+    ON("d", type, function (ev) {
+      if (!editing || !editing.el.contains(ev.target)) return;
+      ev.stopPropagation();
+      if (type === "keyup" && ev.key === " " && editing.el.closest("button,summary")) ev.preventDefault(); // (it would press it)
+    });
+  });
 
   // ── what a click would pick, framed under the pointer ──
   // One dashed frame on the piece a click picks (the text's piece, the block, a box, a picture) — not on every box the
@@ -911,6 +1112,7 @@
     "mouseover",
     function (ev) {
       var t = ev.target;
+      if (editMode && t && t.nodeType === 1 && !uiPart(t) && glass(t, ev.clientX, ev.clientY)) t = under(ev);
       if (!t || t.nodeType !== 1 || uiPart(t) || t === document.body || t === root) return hoverAt(null);
       var block = t.tagName === "IMG" ? null : textBlock(t);
       hoverAt(block ? pieceAt(t, block) : stampOf(t, "data-hpe-e"));
@@ -918,9 +1120,10 @@
     true
   );
   addEventListener("mouseout", function (ev) { if (!ev.relatedTarget) hoverAt(null); }, true);
-  ["scroll", "keydown", "wheel"].forEach(function (type) {
+  ["scroll", "wheel"].forEach(function (type) {
     addEventListener(type, function () { if (hoverEl) hoverAt(null); }, { capture: true, passive: true });
   });
+  ON("w", "keydown", function () { if (hoverEl) hoverAt(null); });
 
   // ── pointer and keys, in hand-editing mode only ────────────────────
   // While a version made elsewhere waits, or while this preview is being replaced, the press itself moves on, not the
@@ -935,7 +1138,8 @@
     pressing = false;
     setTimeout(tellDirty, 0); // (after the click is handled)
   }
-  addEventListener(
+  ON(
+    "w",
     "mousedown",
     function (ev) {
       pressActed = false;
@@ -956,10 +1160,9 @@
       say("clicked", {}); // at once: an action pressed before this stops rather than hit what is pressed now
       var r = (block || el).getBoundingClientRect(); // (the place is in the text: a piece of it opens its text)
       reopenLater(el, { dx: ev.clientX - r.left, dy: ev.clientY - r.top }, !block);
-    },
-    true
+    }
   );
-  addEventListener("mouseup", pressDone, true);
+  ON("w", "mouseup", pressDone);
   addEventListener("blur", pressDone);
   function onClick(ev) {
       if (!editMode || synthetic || uiPart(ev.target)) return;
@@ -975,10 +1178,12 @@
         // placed the caret at the press; the click itself goes no further (a deck turning its slide on any click)
         ev.stopPropagation();
         var at = pieceAt(t, editing.el);
+        if (at === editing.el && editing.loose) at = editing.loose.host; // (its box: the text itself is no element)
         if (at !== selected) select(at);
         return;
       }
       userActed = true;
+      asking = null;
       say("clicked", {}); // at once: an action pressed before this click stops rather than hit what is clicked now
       ev.preventDefault();
       ev.stopPropagation();
@@ -989,21 +1194,50 @@
         reopenLater(piece, { dx: ev.clientX - r.left, dy: ev.clientY - r.top });
         return;
       }
+      var x = ev.clientX, y = ev.clientY;
+      var letters = lettersAt(t, x, y);
+      if (block && letters && altered(block, letters)) {
+        // the page's scripts write this text: looked for where they have it from, else typed in as the source has it
+        if (editing) closeText(true);
+        select(piece);
+        askMade(letters, x, y, function () {
+          if (openText(block, x, y)) say("hint", { text: "문서의 스크립트가 이 글을 바꿔 보여 줍니다 — 원본의 글을 열었습니다. 고쳐도 화면에는 다르게 보일 수 있습니다." });
+        });
+        return;
+      }
       if (block) {
         if (editing && editing.el !== block) closeText(true, true);
-        if (!editing && !openText(block, ev.clientX, ev.clientY)) {
+        if (!editing && !openText(block, x, y)) {
           say("editing", { on: false });
           settle();
         }
         select(refind(block, piece)); // typed in its block, the piece picked
         return;
       }
+      if (letters && !waiting && !closing && !drawn(t)) {
+        if (editing) closeText(true, true);
+        var loose = letters.isConnected ? runOf(letters) : null;
+        if (loose) {
+          openLoose(loose, x, y);
+          select(loose.host === document.body ? null : loose.host);
+          return;
+        }
+        textClosed();
+        // (the box it is in is not what was clicked: often the whole deck, filled by a script — the page names the text)
+        select(letters.isConnected ? null : stampOf(t, "data-hpe-e"));
+        if (letters.isConnected) askMade(letters, x, y, null);
+        return;
+      }
       if (editing) closeText(true);
       select(stampOf(t, "data-hpe-e"));
+      if (tagOf(t) === "IFRAME") say("hint", { text: "다른 문서를 보여 주는 틀(iframe)입니다 — zip 안의 파일이면 화면 위의 파일 고르기에서 열어 고치고, 아니면 Claude 에게 시키세요." });
+      else if (tagOf(t) === "CANVAS") say("hint", { text: "스크립트가 그린 그림(canvas)입니다 — 속의 글과 모양은 Claude 에게 시켜 고칩니다." });
+      else if (t.shadowRoot && t.shadowRoot.textContent.trim()) say("hint", { text: "부품(shadow DOM) 안의 글은 화면에서 고칠 수 없습니다 — Claude 에게 시키거나 HTML 탭에서 고치세요." });
   }
-  document.addEventListener("click", onClick, true);
+  ON("d", "click", onClick);
   // right-click: the menu (속성 · 위로 · 아래로 · …) for the element under the pointer — in a text, its block (or a link)
-  document.addEventListener(
+  ON(
+    "d",
     "contextmenu",
     function (ev) {
       if (!editMode || uiPart(ev.target)) return;
@@ -1018,10 +1252,10 @@
       select(block ? refind(block, el) : el);
       var x = ev.clientX, y = ev.clientY;
       whenIdle(function () { say("menu", { x: x, y: y }); });
-    },
-    true
+    }
   );
-  document.addEventListener(
+  ON(
+    "d",
     "dblclick",
     function (ev) {
       if (uiPart(ev.target)) return;
@@ -1044,11 +1278,11 @@
         if (part !== selected) select(part);
         editSvgText(part); // a drawing's text: typed in a box over it
       }
-    },
-    true
+    }
   );
   ["mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "submit"].forEach(function (type) {
-    document.addEventListener(
+    ON(
+      "d",
       type,
       function (ev) {
         if (!editMode || uiPart(ev.target)) return;
@@ -1056,8 +1290,7 @@
         // open as well: the browser still places the caret and selects (that is not a handler's doing)
         ev.stopPropagation();
         if (type === "submit") ev.preventDefault();
-      },
-      true
+      }
     );
   });
   function ownField(t) {
@@ -1071,7 +1304,8 @@
     if (k === "y") return "redo";
     return null;
   }
-  document.addEventListener(
+  ON(
+    "d",
     "keydown",
     function (ev) {
       if (synthetic) return; // (a key this frame sends to the page to turn a slide)
@@ -1103,9 +1337,13 @@
         if (ev.key === "Escape") {
           ev.preventDefault();
           closeText(false);
+        } else if (ev.key === " " && !composing && editing.el.closest("button,summary")) {
+          ev.preventDefault(); // (a button takes the space bar for a press)
+          document.execCommand("insertText", false, " ");
         } else if (ev.key === "Enter" && !composing) {
           ev.preventDefault();
-          if (ev.shiftKey) lineBreak();
+          if (editing.loose && editing.loose.made) closeText(true); // (only letters go there)
+          else if (ev.shiftKey) lineBreak();
           else splitText();
         } else if (ev.key === "Tab" && !composing) {
           ev.preventDefault();
@@ -1157,19 +1395,24 @@
         ev.preventDefault();
         ev.stopPropagation();
         say("key", { name: u2 });
-      } else if (ev.key === "Escape" && selected) select(null);
-    },
-    true
+      } else if (ev.key === "Escape") {
+        ev.stopPropagation(); // (many decks open an overview of all slides on it, over what is being edited)
+        if (selected) select(null);
+      } else if (ev.key && ev.key.length === 1 && ev.key !== " " && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ownField(ev.target)) {
+        ev.stopPropagation(); // letters typed with no text open: not a deck's shortcuts (b: black screen, f: full screen …)
+      }
+    }
   );
-  document.addEventListener(
+  ON(
+    "d",
     "paste",
     function (ev) {
       if (!editing) return;
+      ev.stopPropagation();
       ev.preventDefault(); // plain text only: what a browser pastes as HTML is not the source's markup
       var text = (ev.clipboardData || window.clipboardData).getData("text/plain");
       document.execCommand("insertText", false, text);
-    },
-    true
+    }
   );
   document.addEventListener(
     "focusout",
@@ -1233,8 +1476,9 @@
   // and may scroll smoothly, which cancels a scroll started too early: so the place is set without animation, and
   // set again a few times while the page settles, until the person moves on their own.
   var moved = false;
-  ["wheel", "touchstart", "pointerdown", "keydown"].forEach(function (type) {
-    addEventListener(type, function () { if (!synthetic) moved = true; }, { capture: true, passive: true });
+  addEventListener("wheel", function () { moved = true; }, { capture: true, passive: true });
+  ["touchstart", "pointerdown", "keydown"].forEach(function (type) {
+    ON("w", type, function () { if (!synthetic) moved = true; });
   });
   function place(el, left, top) {
     if (Math.abs(el.scrollLeft - left) < 2 && Math.abs(el.scrollTop - top) < 2) return;
@@ -1568,15 +1812,15 @@
     return false;
   }
   ["click", "contextmenu", "auxclick"].forEach(function (type) {
-    addEventListener(
+    ON(
+      "w",
       type,
       function (ev) {
         if (editMode || synthetic || (S.units || []).length < 2 || uiPart(ev.target)) return;
         var t = ev.target;
         if (t && t.nodeType === 1 && meant(t)) return;
-        ev.stopPropagation(); // (on the way in: the document, the body and the page's own window handlers after it)
-      },
-      true
+        ev.stopPropagation(); // (on the way in: no handler of the page's own hears it)
+      }
     );
   });
 
@@ -2025,11 +2269,13 @@
     return out;
   }
   // measure again when the page may show something new (a click, a key, an animation ending, a class or style change)
-  ["click", "keyup", "hashchange", "transitionend", "animationend"].forEach(function (type) { addEventListener(type, report, true); });
+  ["click", "keyup"].forEach(function (type) { ON("w", type, report); });
+  ["hashchange", "transitionend", "animationend"].forEach(function (type) { addEventListener(type, report, true); });
   if (window.MutationObserver && (S.units || []).length) {
     new MutationObserver(report).observe(document.body || root, { attributes: true, subtree: true, attributeFilter: ["class", "style", "hidden"] });
     new MutationObserver(watchUnit).observe(document.body || root, { attributes: true, subtree: true, attributeFilter: ["class", "style", "hidden"] });
-    ["keyup", "click", "transitionend", "animationend"].forEach(function (type) { addEventListener(type, watchUnit, true); });
+    ["keyup", "click"].forEach(function (type) { ON("w", type, watchUnit); });
+    ["transitionend", "animationend"].forEach(function (type) { addEventListener(type, watchUnit, true); });
   }
 
   // ── the page talks to us ───────────────────────────────────────────
@@ -2127,6 +2373,8 @@
       waiting = !!m.on;
     } else if (m.kind === "written") {
       answered(m);
+    } else if (m.kind === "made") {
+      madeFound(m);
     } else if (m.kind === "cmd") {
       cmd(String(m.name || ""), typeof m.value === "string" ? m.value : "");
     } else if (m.kind === "select") {

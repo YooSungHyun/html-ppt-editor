@@ -43,6 +43,7 @@
   var hold = false; // ... or a typing session is going on in the preview: a version made elsewhere waits to be drawn
   var typeAhead = null; // keys typed on the page while the preview draws a block that will open for typing
   var frameOpen = false; // a text is open in the preview (the toolbar works on it)
+  var frameLoose = false; // ... one that is no block of its own: it is not carried over to a newer version
   var mine = {}; // versions made from this page (typing, operations, the HTML tab)
   var foreign = false; // a version made elsewhere (Claude, undo, another tab) arrived since the element was picked
 
@@ -381,14 +382,14 @@
       }
     }
     el.addEventListener("load", function () { setTimeout(giveUp, 3000); }); // loaded, and no word from it 3 s later
-    setTimeout(giveUp, 12000);
+    setTimeout(giveUp, 12000 + S.chars / 4000); // (a big document takes a while to come: 15 s more for 60 MB)
   }
   function swapIn() {
     // a text open with the keyboard in it (clicked, nothing typed yet) is not closed under the person's hands: it opens
     // again in the new version, where it went, with the caret where it was — what they type meanwhile is kept
     var old = frame;
     var carry =
-      tab === "edit" && frameOpen && !hold && pickSeq === pickSeqAtDraw && document.activeElement === old && picked && picked.k != null && typeof picked.v === "number"
+      tab === "edit" && frameOpen && !frameLoose && !hold && pickSeq === pickSeqAtDraw && document.activeElement === old && picked && picked.k != null && typeof picked.v === "number"
         ? { k: picked.k, key: picked.key, ofV: picked.v, at: lastChars != null ? { chars: lastChars } : null }
         : null;
     frame = incoming;
@@ -487,6 +488,7 @@
       pickSeq++; // the person clicked in the preview (an action pressed before this stops instead of hitting it)
     } else if (m.kind === "editing") {
       frameOpen = !!m.on;
+      frameLoose = frameOpen && !!m.loose;
       showToolbar();
       if (m.on && m.focused && typeAhead && !notFoundAhead && !aheadSent) {
         // the person opened a text themselves while keys were being kept for one: they go in here, in front of what
@@ -511,6 +513,8 @@
       flushed();
     } else if (m.kind === "write") {
       relay(m);
+    } else if (m.kind === "made") {
+      findMade(m);
     } else if (m.kind === "opened") {
       // a text opened for typing (after 삽입, or moving to another text while a version waited): it gets the focus and
       // what was typed meanwhile — unless the person has gone on to something else on the page
@@ -675,7 +679,7 @@
     unclaimed = [];
   }
   function relay(m) {
-    var path = { block: "/block", split: "/split", join: "/join" }[m.op];
+    var path = { block: "/block", split: "/split", join: "/join", run: "/run", made: "/made" }[m.op];
     if (!path || !m.body || typeof m.body !== "object") return;
     writesInFlight++;
     post(path, m.body)
@@ -701,17 +705,40 @@
       .then(function (d) {
         if (typeof d.v === "number") {
           if (typeof d.prev === "number" && d.prev !== frameV) foreign = true; // another version came in between
-          if (d.prev === frameV && !redrawing) {
+          // (loose text and text a script made: drawn again once the person has stopped typing)
+          if (d.prev === frameV && !redrawing && m.op !== "run" && m.op !== "made") {
             frameV = d.v; // the preview already shows it: no redraw (not so for a newer one being drawn behind it)
             setLabel(d.v, d.changed !== false && d.v !== latestV);
           }
         }
         // the picked element was the block typed in: keep its number and fingerprint as they are now
         var now = d.block || d.head;
+        if (m.op === "made" && picked && picked.made) pickMade(m.body.new);
         if (picked && now && m.body.key === picked.key) Object.assign(picked, { k: now.k, key: now.key, v: d.v });
         toFrame({ kind: "written", id: m.id, ok: true, d: d });
       })
       .catch(function (err) { toFrame({ kind: "written", id: m.id, ok: false, error: err.message }); });
+  }
+
+  // A text the page's scripts made was clicked: is it in the source as it is shown? Typed in if so; if not, the reason
+  // is said. Either way it is what a request to Claude is about ("고른 글").
+  function findMade(m) {
+    var seq = pickSeq, what = m.what || {};
+    post("/made/find", what)
+      .then(function () { return null; }, function (err) { return err; })
+      .then(function (err) {
+        toFrame({ kind: "made", id: m.id, ok: !err });
+        if (m.quiet || seq !== pickSeq) return; // (a text of the source's own that a script changes: it is picked)
+        pickMade(String(what.text || ""));
+        if (err) flash(err.message);
+      });
+  }
+  function pickMade(text) {
+    setPicked({ made: true, k: null, tag: "", text: text, path: [] });
+  }
+  function pickedSent() {
+    // what goes to the server with a request: the picked element, or the script-made text clicked last
+    return !picked ? null : picked.made ? { made: picked.text } : { k: picked.k, key: picked.key };
   }
 
   function reopen(m) {
@@ -1125,7 +1152,9 @@
     if (!el || !same) propsBox.hidden = true;
     $("[data-table-ops]").hidden = !(el && el.cell);
     if (!el) return;
-    $("[data-picked-tag]").textContent = "<" + el.tag + ">";
+    box.classList.toggle("made", !!el.made);
+    box.querySelector(".picked-label").textContent = el.made ? "고른 글" : "고른 요소";
+    $("[data-picked-tag]").textContent = el.made ? "" : "<" + el.tag + ">";
     $("[data-picked-text]").textContent = el.text || "";
     box.querySelector('[data-op="image"]').hidden = !el.img;
     box.querySelector("[data-insert]").hidden = !!el.svg; // (nothing is put inside a drawing: pick the svg itself)
@@ -1392,6 +1421,15 @@
     var href = this.href;
     flush().then(function () { location.href = href; }).catch(function (err) { flash(err.message); });
   });
+  // a zip with several HTML files: another one is opened in this one's place (each keeps its own versions)
+  if ($("[data-page]")) $("[data-page]").addEventListener("change", function () {
+    var box = this, path = box.value;
+    box.disabled = true;
+    flush()
+      .then(function () { return post("/page", { path: path }); })
+      .then(function () { location.reload(); })
+      .catch(function (err) { box.disabled = false; box.value = S.main; flash(err.message); });
+  });
   window.addEventListener("beforeunload", function (ev) {
     if (!dirty && !sourceDirty) return;
     toFrame({ kind: "flush" }); // try anyway: the save may still reach the server before the page goes
@@ -1446,7 +1484,7 @@
         if (!err.lostPick) throw err;
         flash("고른 요소를 지금 판에서 찾지 못해 요소 없이 보냅니다."); // the request still goes, without the pick
       })
-      .then(function () { return post("/send", { text: body, model: modelBox.value, picked: picked ? { k: picked.k, key: picked.key } : null, api_key: keyBox ? apiKey() : undefined }); })
+      .then(function () { return post("/send", { text: body, model: modelBox.value, picked: pickedSent(), api_key: keyBox ? apiKey() : undefined }); })
       .then(function () { text.value = ""; })
       .catch(function (err) { setRunning(false); flash(err.message); });
   });
@@ -1457,7 +1495,7 @@
     }
   });
 
-  window.hpeEditor = { base: base, flush: flush, flash: flash, picked: function () { return picked; } }; // (for terminal.js)
+  window.hpeEditor = { base: base, flush: flush, flash: flash, picked: pickedSent }; // (for terminal.js)
 
   // ── start ─────────────────────────────────────────────────────────
   replaying = true;

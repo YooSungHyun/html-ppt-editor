@@ -16,12 +16,19 @@ from urllib.parse import quote, unquote, urlsplit
 from html_ppt_editor import bundle, textcodec
 from html_ppt_editor.bundle import Bundle
 
-HTML_MAX = 30 * 1024 * 1024
+HTML_MAX = 60 * 1024 * 1024
 ZIP_MAX = 100 * 1024 * 1024
 ZIP_ENTRIES_MAX = 3000
 ZIP_UNPACKED_MAX = 300 * 1024 * 1024
 IMAGE_MAX = 8 * 1024 * 1024
-HTML_EXT = (".html", ".htm")
+HTML_EXT = (".html", ".htm", ".xhtml")
+# files people take for an HTML document, and how to get one
+_INSTEAD = {
+    (".mht", ".mhtml"): "웹 보관 파일(.mht·.mhtml)은 열 수 없습니다 — 브라우저에서 연 뒤 '웹페이지, 전체'로 저장해 HTML 과 그 폴더를 zip 으로 묶어 올려 주세요.",
+    (".ppt", ".pptx", ".key", ".odp"): "PPT 파일은 열 수 없습니다 — 이 편집기는 HTML 로 된 슬라이드를 고칩니다.",
+    (".pdf", ".doc", ".docx", ".hwp", ".hwpx"): "이 형식은 열 수 없습니다 — HTML 파일(.html)이나 그것을 담은 .zip 을 올려 주세요.",
+    (".rar", ".7z", ".tar", ".gz", ".tgz"): "압축은 .zip 만 열 수 있습니다 — zip 으로 다시 묶어 올려 주세요.",
+}
 _LOOKS_HTML = re.compile(
     r"<\s*(?:!doctype|html|head|body|meta|title|div|section|article|p|h[1-6]|table|ul|ol|span|main|svg|style|script|img|a)\b",
     re.I,
@@ -88,6 +95,9 @@ def read_upload(filename: str, data: bytes) -> Upload:
     name = Path((filename or "").replace("\\", "/")).name or "document.html"
     if not data:
         raise UploadError("빈 파일입니다.")
+    for kinds, why in _INSTEAD.items():
+        if name.lower().endswith(kinds):
+            raise UploadError(why)
     is_zip = name.lower().endswith(".zip") or data[:4] == b"PK\x03\x04"
     if is_zip:
         return _read_zip(name, data)
@@ -123,17 +133,33 @@ def _read_zip(name: str, data: bytes) -> Upload:
         if path is None:
             raise UploadError(f"zip 안의 경로가 올바르지 않습니다: {raw[:80]}")
         files[path] = archive.read(info)
-    pages = [p for p in files if p.lower().endswith(HTML_EXT)]
+    pages = html_pages(files)
     if not pages:
         raise UploadError("zip 안에 HTML 파일(.html·.htm)이 없습니다.")
     # the document: index.html nearest the top, else the HTML nearest the top (then by name)
-    pages.sort(
-        key=lambda p: (p.count("/"), posixpath.basename(p).lower() not in ("index.html", "index.htm"), p)
+    main = min(
+        pages,
+        key=lambda p: (p.count("/"), posixpath.basename(p).lower() not in ("index.html", "index.htm"), pages.index(p)),
     )
-    main = pages[0]
-    decoded = _decode_html(files[main], main)
+    page = read_page(main, files[main])
+    return Upload(name, "zip", main, page.encoding, page.bom, page.text, data, files, page.bundle)
+
+
+def _by_number(path: str) -> list:
+    """slide2 before slide10."""
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", path)]
+
+
+def html_pages(paths) -> list[str]:
+    """The HTML files among these, in the order a person would list them."""
+    return sorted((p for p in paths if p.lower().endswith(HTML_EXT)), key=_by_number)
+
+
+def read_page(path: str, data: bytes) -> Upload:
+    """One HTML file of a zip, as it is edited."""
+    decoded = _decode_html(data, path)
     text, inside = _unpack(decoded.text)
-    return Upload(name, "zip", main, decoded.encoding, decoded.bom, text, data, files, inside)
+    return Upload(path, "zip", path, decoded.encoding, decoded.bom, text, b"", None, inside)
 
 
 # ── references to files the document needs ───────────────────────────
@@ -246,26 +272,35 @@ _UPLOADED = re.compile(r"(?:^|/)img/up-[0-9a-f]{16}\.(?:png|jpg|gif|webp)$")
 
 
 # ── download ─────────────────────────────────────────────────────────
-def download(meta: dict, text: str, files_dir: Path) -> tuple[str, str, bytes]:
-    """(file name, media type, bytes) of the current version, in the form it was uploaded."""
-    if meta.get("bundle"):  # back into the shell it came in
-        shell = files_dir / meta["main"] if meta["kind"] == "zip" else files_dir.parent / "original.bin"
-        text = bundle.fold(textcodec.decode(shell.read_bytes()).text, text)
-    page = textcodec.encode(text, meta["encoding"], meta["bom"])
+def download(
+    meta: dict, text: str, files_dir: Path, others: dict[str, tuple[dict, str]] | None = None
+) -> tuple[str, str, bytes]:
+    """(file name, media type, bytes) of the current version, in the form it was uploaded. others: the other pages of
+    a zip that have been opened, path → (their record, their current text)."""
     if meta["kind"] != "zip":
-        return meta["name"], "text/html", page
+        return meta["name"], "text/html", page_bytes(meta, text, files_dir.parent / "original.bin")
+    pages = {meta["main"]: (meta, text)} | (others or {})
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr(meta["main"], page)
-        base = posixpath.dirname(meta["main"])
+        for path, (page, page_text) in pages.items():
+            archive.writestr(path, page_bytes(page, page_text, files_dir / path))
         for path in sorted(p for p in files_dir.rglob("*") if p.is_file()):
             rel = path.relative_to(files_dir).as_posix()
-            if rel == meta["main"]:
+            if rel in pages:
                 continue
-            if _UPLOADED.search(rel) and posixpath.relpath(rel, base or ".") not in text:
+            if _UPLOADED.search(rel) and not any(
+                posixpath.relpath(rel, posixpath.dirname(p) or ".") in t for p, (_, t) in pages.items()
+            ):
                 continue  # a picture put in by hand that this version does not use (undone, or replaced again)
             archive.write(path, rel)
     return meta["name"], "application/zip", out.getvalue()
+
+
+def page_bytes(meta: dict, text: str, shell: Path) -> bytes:
+    """A page as the file it came in (shell: that file, as uploaded)."""
+    if meta.get("bundle"):  # back into the shell that unpacks it
+        text = bundle.fold(textcodec.decode(shell.read_bytes()).text, text)
+    return textcodec.encode(text, meta["encoding"], meta["bom"])
 
 
 def content_disposition(name: str) -> str:

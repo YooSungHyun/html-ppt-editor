@@ -3,8 +3,13 @@
 {% block body_class %}editor{% endblock %}
 {% block content %}
 <header class="bar">
-  <a class="home-link" href="/" title="문서 목록">목록</a>
+  <a class="button small home-link" href="/" title="문서 목록(HTML 고치기)으로 돌아갑니다 — 고치던 글은 저장됩니다"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8h-11"/><path d="M7 3.5 2.5 8 7 12.5"/></svg>뒤로가기</a>
   <h1 class="doc-name" title="{{ s.main }}">{{ s.name }}</h1>
+  {% if s.pages|length > 1 %}
+  <select class="page-pick" data-page aria-label="zip 안의 HTML 파일" title="zip 안의 HTML 파일 {{ s.pages|length }}개 — 고칠 파일을 고릅니다">
+    {% for p in s.pages %}<option{{ ' selected' if p == s.main }}>{{ p }}</option>{% endfor %}
+  </select>
+  {% endif %}
   <span class="ver" data-ver>판 {{ s.v }}</span>
   <span class="status" data-status hidden></span>
   <div class="bar-actions">

@@ -36,11 +36,15 @@ INLINE = {
     "kbd", "mark", "q", "s", "samp", "small", "span", "strike", "strong", "sub", "sup", "time", "u", "var", "wbr",
 }  # fmt: skip
 # Nothing inside these is edited by hand or picked (their content is not shown as text, or not editable) — but for a
-# drawing: an <svg>'s parts are picked, and its texts that hold only letters are typed (_drawn, _svg_text).
+# drawing: an <svg>'s parts are picked, and its texts that hold only letters are typed (_drawn, _svg_text); and HTML
+# laid out in a drawing (<foreignObject>: every slide of a Marp deck) is HTML like any other.
 OPAQUE = {
     "script", "style", "template", "noscript", "textarea", "select", "option", "title", "head", "iframe",
-    "canvas", "video", "audio", "object", "svg", "math", "button", "input",
+    "canvas", "video", "audio", "object", "svg", "math", "input",
 }  # fmt: skip
+# ... of these, the ones seen on the page: picked, moved and deleted as a whole.
+EMBEDDED = {"iframe", "canvas", "video", "audio", "object", "math", "select", "textarea", "input"}
+HTML_IN_SVG = "foreignobject"
 # Start tags that close an open element of the same group (the HTML rules for omitted end tags, the common ones).
 _IMPLIED_CLOSE = {
     "p": {"p"}, "li": {"li"}, "dt": {"dt", "dd"}, "dd": {"dt", "dd"}, "tr": {"tr", "td", "th"},
@@ -126,7 +130,7 @@ class _Tree(HTMLParser):
             start=at,
             open_end=at + len(raw),
             parent=parent,
-            opaque=bool(pnode and pnode.opaque) or tag in OPAQUE,
+            opaque=bool(pnode and pnode.opaque and pnode.tag != HTML_IN_SVG) or tag in OPAQUE,
         )
         self.nodes.append(node)
         index = len(self.nodes) - 1
@@ -213,8 +217,10 @@ def _has_text(nodes: list[Node], i: int) -> bool:
 
 
 def fragments(src: str, nodes: list[Node] | None = None) -> list[Fragment]:
-    """Editable text pieces in source order: the outermost elements whose content is text and inline formatting only."""
+    """Editable text pieces in source order: the outermost elements whose content is text and inline formatting only.
+    (Formatting in a run of loose text — see runs — belongs to that run.)"""
     nodes = nodes if nodes is not None else parse(src)
+    loose = {i for r in _runs(src) for i in r.inline}
     ok = [
         n.closed
         and n.close_start is not None
@@ -231,9 +237,98 @@ def fragments(src: str, nodes: list[Node] | None = None) -> list[Fragment]:
     ]
     found = []
     for i, n in enumerate(nodes):
-        if ok[i] and not (n.parent is not None and ok[n.parent]):
+        if ok[i] and not (n.parent is not None and ok[n.parent]) and i not in loose:
             found.append(Fragment(i, n.tag, n.open_end, n.close_start))  # type: ignore[arg-type]
     return found
+
+
+# ── loose text: beside other things in the same box ──────────────────
+# A title with an icon in it, a list item with a list under it, "62<div>percent</div>": the box is no text block (it
+# holds more than text), so its text is taken by the run: what stands between two such things, with the formatting in
+# it. A run has no element of its own; it is named by its place in this list and its content.
+@dataclass(frozen=True)
+class Run:
+    node: int  # the element it is directly in (index in parse())
+    start: int
+    end: int
+    inline: tuple[int, ...]  # the formatting elements in it (indexes in parse(), outermost only)
+
+
+_NO_TEXT_IN = {"html", "head", "table", "thead", "tbody", "tfoot", "tr", "colgroup"}  # (stray text there is moved out)
+_NOT_TEXT = re.compile(r"<!--[\s\S]*?-->|<[!?/][^>]*>")  # comments, declarations, stray end tags: a run ends there
+
+
+@lru_cache(maxsize=KEPT_SOURCES)
+def _runs(src: str) -> tuple[Run, ...]:
+    nodes = parse(src)
+    found: list[Run] = []
+    for i, n in enumerate(nodes):
+        if not n.text or n.opaque or n.tag in _NO_TEXT_IN or not (n.tag == "body" or _in_body(nodes, n)):
+            continue
+        if n.tag != "body" and (n.close_start is None or _all_inline(nodes, i)):
+            continue  # (never closed, or a text block — or formatting in one)
+        pieces: list[tuple[int, int, int | None]] = []  # (start, end, formatting element or None for text)
+
+        def close(node=i, pieces=pieces) -> None:
+            if any(c is None and src[a:b].strip() for a, b, c in pieces):
+                a, b = pieces[0][0], pieces[-1][1]
+                whole = src[a:b]
+                a, b = a + len(whole) - len(whole.lstrip()), b - len(whole) + len(whole.rstrip())
+                found.append(Run(node, a, b, tuple(c for _, _, c in pieces if c is not None)))
+            pieces.clear()
+
+        at = n.open_end
+        for c in n.children:
+            child = nodes[c]
+            _texts(src, at, child.start, pieces, close)
+            if child.tag in INLINE and child.closed and _all_inline(nodes, c):
+                pieces.append((child.start, child.end, c))  # type: ignore[arg-type]
+            else:
+                close()
+            if child.end is None:
+                break  # (never closed: where the text after it begins is not known)
+            at = child.end
+        else:
+            _texts(src, at, n.close_start if n.close_start is not None else len(src), pieces, close)
+        close()
+    return tuple(sorted(found, key=lambda r: r.start))
+
+
+def _texts(src: str, start: int, end: int, pieces: list, close: Callable[[], None]) -> None:
+    """The text between two children, cut where a comment stands."""
+    at = start
+    for m in _NOT_TEXT.finditer(src, start, end):
+        if m.start() > at:
+            pieces.append((at, m.start(), None))
+        close()
+        at = m.end()
+    if end > at:
+        pieces.append((at, end, None))
+
+
+def runs(src: str) -> list[Run]:
+    return list(_runs(src))
+
+
+def patch_run(src: str, n: int, old: str, new: str) -> tuple[str, str, "Written | None"]:
+    """A person's typing in loose text n, if it still is what the preview showed (or only one is) → (the source, the
+    run as written, where the element around it is now — None for text directly in <body>)."""
+    found = runs(src)
+    run = found[n] if 0 <= n < len(found) and src[found[n].start : found[n].end] == old else None
+    if run is None:
+        same = [r for r in found if src[r.start : r.end] == old]
+        if len(same) != 1:
+            raise StaleError("그 사이 문서가 바뀌었습니다 — 화면을 새로 그린 뒤 다시 고쳐 주세요.")
+        run = same[0]
+    cleaned = clean_fragment(new, old, set(document_fonts(src)))
+    if _canon(cleaned) == _canon(old):
+        cleaned = old
+    out = src[: run.start] + cleaned + src[run.end :]
+    before = elements(src)
+    host = parse(src)[run.node]
+    if not any(e.node == run.node for e in before):
+        return out, cleaned, None
+    return out, cleaned, _written(out, host.start, before, host.end)  # type: ignore[arg-type]
 
 
 # ── elements a person can pick and move ──────────────────────────────
@@ -269,6 +364,12 @@ def _svg_part(nodes: list[Node], i: int) -> bool:
     return parent is not None and nodes[parent].opaque and _drawn(nodes, i)
 
 
+def _embedded(nodes: list[Node], n: Node) -> bool:
+    """A frame, a video, a canvas, a field … on the page itself (not something inside such a one)."""
+    around = nodes[n.parent] if n.parent is not None else None
+    return n.tag in EMBEDDED and not (around and around.opaque and around.tag != HTML_IN_SVG)
+
+
 @lru_cache(maxsize=KEPT_SOURCES)
 def _elements(src: str) -> tuple[Element, ...]:
     nodes = parse(src)
@@ -276,7 +377,7 @@ def _elements(src: str) -> tuple[Element, ...]:
     for i, n in enumerate(nodes):
         if n.end is None or n.tag in ("html", "head", "body", "br", "wbr") or not _in_body(nodes, n):
             continue
-        if n.opaque and not _drawn(nodes, i):
+        if n.opaque and not _drawn(nodes, i) and not _embedded(nodes, n):
             continue
         found.append(Element(i, n.tag, n.start, n.end, _key(src[n.start : n.end])))
     return tuple(found)
@@ -1218,6 +1319,13 @@ def _first_class(start_tag: str) -> str:
     return ((_attr(start_tag, "class") or "").split() or [""])[0]
 
 
+def _standing(nodes: list[Node], n: Node) -> Node:
+    """The element as it stands beside the other slides: itself — or, for a slide in a drawing of its own
+    (<svg><foreignObject><section>, as Marp writes them), that drawing."""
+    up = nodes[n.parent] if n.parent is not None else None
+    return nodes[up.parent] if up and up.tag == HTML_IN_SVG and up.parent is not None else n
+
+
 def units(src: str, nodes: list[Node] | None = None) -> list[Unit]:
     """The repeating parts of a deck (slides, cards, pages): the largest group of two or more sibling elements
     with the same tag and first class. Empty when the document has no such repetition."""
@@ -1225,7 +1333,7 @@ def units(src: str, nodes: list[Node] | None = None) -> list[Unit]:
     groups: dict[tuple, list[int]] = {}
     for i, n in enumerate(nodes):
         if n.tag in _UNIT_TAGS and n.closed and not n.opaque and _in_body(nodes, n):
-            groups.setdefault((n.parent, n.tag, _first_class(src[n.start : n.open_end])), []).append(i)
+            groups.setdefault((_standing(nodes, n).parent, n.tag, _first_class(src[n.start : n.open_end])), []).append(i)
     best, best_score = None, 0.0
     # the size of what the body shows: scripts and styles inside it do not count
     code = sum(
@@ -1235,7 +1343,7 @@ def units(src: str, nodes: list[Node] | None = None) -> list[Unit]:
     for (_, tag, cls), members in groups.items():
         if len(members) < 2:
             continue
-        covered = sum(nodes[i].end - nodes[i].start for i in members)  # type: ignore[operator]
+        covered = sum((s.end or s.open_end) - s.start for s in (_standing(nodes, nodes[i]) for i in members))
         score = covered * (1.5 if _UNIT_WORDS.search(cls) or tag in ("section", "article") else 1.0)
         if covered >= 0.3 * body and score > best_score:
             best, best_score = members, score
@@ -1396,6 +1504,12 @@ def _scripts(src: str) -> list[tuple[str, bool]]:
         if kind in _JS_TYPES:
             found.append((m.group(3), kind == "module"))
     return found
+
+
+def scripts_still_run(before: str, after: str, node: str | None) -> None:
+    """Refuses a person's edit inside a script that would break it (where node is there to check)."""
+    if script_errors(before, after, node)[1]:
+        raise DocError("이렇게 고치면 문서의 스크립트가 깨져서 멈췄습니다 — Claude 에게 바꿔 달라고 해 주세요.")
 
 
 def script_errors(before: str, after: str, node: str | None) -> tuple[bool, list[str]]:

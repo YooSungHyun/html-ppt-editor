@@ -275,7 +275,13 @@ class Agent:
         meta = self.store.get(doc_id)
         src = self.store.current(doc_id, meta)
         lines, shown = [], ""
-        if picked:
+        if picked and picked.get("made"):
+            shown = f"'{str(picked['made'])[:40]}'"
+            lines.append(
+                f"고른 글: '{str(picked['made'])[:500]}' — 사람이 화면에서 이 글을 눌러 둔 채 요청했다. '이것·이 글·여기'는 이것이다. "
+                "문서의 스크립트가 만든 글이라 원본에 이대로 있지 않을 수 있다: 스크립트의 문자열·데이터·계산에서 어디서 나오는지 찾아 고친다."
+            )
+        elif picked:
             try:
                 e = htmldoc.locate_element(src, int(picked.get("k", -1)), str(picked.get("key", "")))
             except (htmldoc.DocError, ValueError, TypeError):
@@ -289,6 +295,11 @@ class Agent:
                     f"고른 요소: <{d['tag']}> '{d['text']}' ({d['lines']}줄) — 사람이 화면에서 이것을 골라 둔 채 요청했다. "
                     f"'이것·이 글·여기'는 이것이고, 대상을 말하지 않았으면 이것만 고친다. 원본:\n{d['snippet']}"
                 )
+        if meta.get("pages"):
+            lines.append(
+                f"이 문서는 HTML 이 여럿 든 zip 이고, 지금 연 파일은 {meta['main']} 이다. 도구는 이 파일만 읽고 고친다 — "
+                "다른 파일은 사용자가 화면 위의 파일 고르기에서 바꿔 연다."
+            )
         if (meta.get("bundle") or {}).get("parts"):
             lines.append(
                 "이 문서의 그림·서체는 파일 안에 함께 묶여 있다: src·url() 의 uuid(11111111-2222-… 꼴)가 그 주소이니 글자 그대로 둔다."

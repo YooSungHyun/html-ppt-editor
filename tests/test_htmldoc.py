@@ -121,7 +121,7 @@ def test_element_list_skips_script_and_style_but_takes_a_drawings_parts():
         "<script>x</script><style>p{}</style><canvas><b>c</b></canvas></body>"
     )
     tags = [e.tag for e in htmldoc.elements(src)]
-    assert tags == ["div", "svg", "g", "text", "rect"]  # (a canvas is not picked, as before)
+    assert tags == ["div", "svg", "g", "text", "rect", "canvas"]  # (a canvas as a whole)
 
 
 def test_element_delete_removes_its_whole_line():

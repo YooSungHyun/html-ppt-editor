@@ -18,7 +18,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from html_ppt_editor import bundle, files, htmldoc, preview, textcodec
+from html_ppt_editor import bundle, files, htmldoc, preview, scripted, textcodec
 from html_ppt_editor.agent import DEFAULT_MODEL, MODELS, Agent, AgentError, Bus
 from html_ppt_editor.store import Busy, NotFound, Store, StoreError
 
@@ -151,6 +151,7 @@ def create_app(
             "steps": len(meta["hist"]) - 1, "chars": len(text),
             "missing": files.missing_assets(text, meta["main"], file_set),
             "frame": f"/docs/{doc_id}/view/{quote(meta['main'])}", "ask_key": agent.ask_key,
+            "pages": files.html_pages(file_set) if meta["kind"] == "zip" and file_set else [],
             "terminal": term is not None, "sealed": not meta.get("bundle") and bundle.packed(text),
         }  # fmt: skip
 
@@ -212,13 +213,35 @@ def create_app(
             return Response((store.parts_dir(doc_id) / uuid).read_bytes(), media_type=packed[uuid], headers=headers)
         if meta["kind"] != "zip":
             return Response(status_code=404, headers=headers)
+        headers["Content-Security-Policy"] = preview.INNER_CSP
         clean = posixpath.normpath(path)
         root = store.files_dir(doc_id).resolve()
         target = (root / clean).resolve()
         if clean.startswith("..") or not target.is_relative_to(root) or not target.is_file():
             return Response(status_code=404, headers=headers)
+        page = (meta.get("pages") or {}).get(clean)
+        if page:  # another page of the zip, shown in a frame of this one: as it has been edited
+            body = files.page_bytes(page, store.current(doc_id, page), target)
+            return Response(body, media_type="text/html", headers=headers)
         mime = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         return Response(target.read_bytes(), media_type=mime, headers=headers)
+
+    @app.post("/docs/{doc_id}/page")
+    async def open_page(doc_id: str, request: Request):
+        """Edit another HTML file of the zip (the editor page loads again with it)."""
+        path = (await request.json()).get("path")
+        if not isinstance(path, str) or path not in state(doc_id)["pages"]:
+            return fail("zip 안에 그 HTML 파일이 없습니다.", 404)
+
+        def read(data: bytes):
+            page = files.read_page(path, data)
+            return page.text, {"encoding": page.encoding, "bom": page.bom}, page.bundle
+
+        was = store.get(doc_id)["main"]
+        meta = store.turn_page(doc_id, path, read)
+        if meta["main"] != was:
+            agent.log(doc_id, {"type": "note", "text": f"편집하는 파일을 바꿨습니다: {path}"})
+        return {"main": meta["main"]}
 
     # ── changes by hand ──
     def human_change(doc_id: str, change) -> tuple[dict, bool]:
@@ -423,6 +446,63 @@ def create_app(
 
         meta, _ = human_change(doc_id, change)
         return {"v": store.version(meta), "prev": got["prev"], "block": written(got["w"])}
+
+    # ── typing in text that is no block of its own: beside other things in a box, or made by the page's scripts ──
+    @app.post("/docs/{doc_id}/run")
+    async def type_run(doc_id: str, request: Request):
+        body = await request.json()
+        n, old, new = body.get("n"), body.get("old"), body.get("new")
+        if not isinstance(n, int) or not isinstance(old, str) or not isinstance(new, str):
+            return fail("고친 글이 올바르지 않습니다.")
+        got: dict = {}
+
+        def change(text: str):
+            got["prev"] = store.version(store.get(doc_id))
+            out, got["src"], got["w"] = htmldoc.patch_run(text, n, old, new)
+            if out == text:
+                return text, []
+            was, now_ = htmldoc.plain(old, 50), htmldoc.plain(got["src"], 50)
+            return out, ["꾸밈만 바뀜" if was == now_ else f"'{was}' → '{now_}'"]
+
+        meta, changed = human_change(doc_id, change)
+        return {
+            "changed": changed, "v": store.version(meta), "prev": got["prev"], "src": got["src"],
+            "block": written(got["w"]) if got["w"] else None,
+        }  # fmt: skip
+
+    def made_text(body: dict) -> dict:
+        """What the page says of a clicked text that no element of the source holds."""
+        near, k = body.get("near"), body.get("k")
+        return {
+            "shown": str(body.get("text") or ""),
+            "near": [str(t)[:200] for t in near[:8]] if isinstance(near, list) else [],
+            "k": k if isinstance(k, int) else None,
+            "key": str(body.get("key") or ""),
+        }
+
+    @app.post("/docs/{doc_id}/made/find")
+    async def find_made(doc_id: str, request: Request):
+        body = await request.json()
+        text = store.current(doc_id)
+        await asyncio.to_thread(lambda: scripted.find(text, **made_text(body)))
+        return {"found": True}
+
+    @app.post("/docs/{doc_id}/made")
+    async def type_made(doc_id: str, request: Request):
+        body = await request.json()
+        new = body.get("new")
+        if not isinstance(new, str):
+            return fail("고친 글이 올바르지 않습니다.")
+        what, got = made_text(body), {}
+
+        def change(text: str):
+            got["prev"] = store.version(store.get(doc_id))
+            out = scripted.write(text, scripted.find(text, **what), new)
+            htmldoc.scripts_still_run(text, out, agent.node)
+            return out, [f"스크립트가 만든 글: '{what['shown'][:50]}' → '{new[:50]}'"]
+
+        meta, changed = human_change(doc_id, change)
+        return {"changed": changed, "v": store.version(meta), "prev": got["prev"]}
 
     @app.post("/docs/{doc_id}/props")
     async def props(doc_id: str, request: Request):
@@ -638,7 +718,7 @@ def create_app(
             if v is not None and store.has_version(meta, v)
             else store.current(doc_id, meta)
         )
-        name, mime, data = files.download(meta, text, store.files_dir(doc_id))
+        name, mime, data = files.download(meta, text, store.files_dir(doc_id), store.others(doc_id, meta))
         return Response(
             data,
             media_type=mime,

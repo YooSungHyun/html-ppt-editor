@@ -7,16 +7,18 @@ API refuses its requests (they carry `Origin: null`). It may still load what it 
 
 What is added to the copy, and only to it:
   * position markers on fragments and elements (htmldoc.stamp), so a click maps back to the source;
-  * at the start of <head>: a hook that collects script errors and files that failed to load, and a stand-in for
-    localStorage (an opaque origin has none): it starts from what the page saved before the last redraw, so a deck
-    that remembers its view mode keeps it;
+  * at the start of <head>: a hook that collects script errors and files that failed to load, a place for the bridge's
+    listeners in front of the page's own (a page that stops every click or key would leave nothing to edit with), and
+    a stand-in for localStorage (an opaque origin has none): it starts from what the page saved before the last
+    redraw, so a deck that remembers its view mode keeps it;
   * at the end of <body>: the setup for the bridge script and the bridge itself (static/frame.js);
   * for a page that was packed in one file (bundle.py), what its loader would have done: see `_loaded`.
 
 And one thing is turned off in it: a Content-Security-Policy the document sets itself in a <meta> (its http-equiv is
 renamed). Such a policy would block the inline hook and bridge, and the preview would never be ready. The isolation
 does not rest on it: the response's own CSP sandbox and the iframe's sandbox are what keep the document in its box.
-The downloaded file keeps its meta as it is.
+The downloaded file keeps its meta as it is. A <meta> that reloads the page or sends it elsewhere (refresh) is turned
+off the same way: the preview would leave the document.
 """
 
 import base64
@@ -28,11 +30,13 @@ from html_ppt_editor import bundle as bundles
 from html_ppt_editor import htmldoc
 
 FRAME_CSP = "sandbox allow-scripts allow-popups allow-modals; frame-ancestors 'self'; base-uri 'self'; form-action 'none'"
+# a zip's other pages, shown in a frame of the document: the page around them is the sandboxed one, which is no 'self'
+INNER_CSP = FRAME_CSP.replace(" frame-ancestors 'self';", "")
 STATIC = Path(__file__).parent / "static"
 
 _HEAD = re.compile(r"<head\b[^>]*>", re.I)
 _BODY_END = re.compile(r"</body\s*>", re.I)
-_CSP_META = re.compile(r"(<meta\b[^>]*?\s)http-equiv(\s*=\s*[\"']?\s*content-security-policy)", re.I)
+_CSP_META = re.compile(r"(<meta\b[^>]*?\s)http-equiv(\s*=\s*[\"']?\s*(?:content-security-policy|refresh)\b)", re.I)
 
 HOOK = """<script data-hpe>(function(){
 try{Object.defineProperty(window,'__HPE_P__',{value:window.parent});}catch(err){}
@@ -42,6 +46,13 @@ addEventListener('error',function(e){var t=e.target;
  else if(E.length<10)E.push(String(e.message||'오류').slice(0,200)+(e.lineno?' ('+e.lineno+'번째 줄)':''));
  if(window.__HPE_TELL__)window.__HPE_TELL__();},true);
 addEventListener('unhandledrejection',function(e){if(E.length<10)E.push('Promise: '+String(e.reason&&e.reason.message||e.reason).slice(0,200));if(window.__HPE_TELL__)window.__HPE_TELL__();});
+var Q={w:{},d:{}};window.__HPE_ON__=function(at,type,fn){(Q[at][type]=Q[at][type]||[]).push(fn);};
+['click','dblclick','auxclick','contextmenu','mousedown','mouseup','pointerdown','pointerup','touchstart','submit','keydown','keypress','keyup','beforeinput','input','paste','copy','cut','selectstart','dragstart'].forEach(function(type){
+ addEventListener(type,function(e){var over=false;
+  e.stopPropagation=function(){over=true;Event.prototype.stopImmediatePropagation.call(e);};
+  (Q.w[type]||[]).forEach(function(f){f.call(window,e);});
+  if(!over)(Q.d[type]||[]).forEach(function(f){f.call(document,e);});
+  delete e.stopPropagation;},true);});
 var seed=__SEED__,ok=true;try{window.localStorage.getItem('x');}catch(err){ok=false;}
 if(!ok){var d={};Object.keys(seed).forEach(function(k){d[k]=String(seed[k]);});
  var s={getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(d,k)?d[k]:null;},
@@ -93,11 +104,15 @@ def frame_html(
     storage = (view or {}).get("storage") or {}
     if not isinstance(storage, dict):
         storage = {}
+    at = {e.node: k for k, e in enumerate(elems)}
     setup = {
         "doc": doc_id,
         "v": version,
         "frags": frag_src,
         "elems": [{"key": e.key, "tag": e.tag} for e in elems],
+        # loose text (htmldoc.runs), by the element it is directly in (its marker; -1: the body), in order
+        "runs": [{"h": at.get(r.node, -1), "src": src[r.start : r.end]} for r in htmldoc.runs(src)],
+        "inline": sorted(htmldoc.INLINE),
         "fonts": htmldoc.document_fonts(src),  # the typefaces the toolbar offers (the document's own)
         # the slides/cards (the outline's units), as element markers in order: measured for overflow
         "units": [k for u in htmldoc.units(src) for k, e in enumerate(elems) if e.node == u.node],

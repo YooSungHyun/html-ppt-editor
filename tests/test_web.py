@@ -641,3 +641,90 @@ def test_the_request_tells_claude_of_every_kind_of_hand_edit(client):
     hand = next(line for line in text.splitlines() if "그 사이 사람이 직접 고친 곳" in line)
     for said in ("문단 나눔", "새로 쓴 문단", "정렬 center", "표 넣음", "오른쪽에 열 넣음", "HTML 소스에서"):
         assert said in hand, said
+
+
+# ── text that is no block of its own, and the other pages of a zip ──
+def _post(client, path: str, body: dict, status: int = 200) -> dict:
+    r = client.post(path, json=body, headers=ORIGIN)
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def test_loose_and_script_made_text_are_saved_and_undone(client):
+    page = '<html><body><li>항목<ul><li>안쪽</li></ul></li><div id="d"></div><script>d.textContent="만든 글"</script></body></html>'
+    doc = _upload(client, "a.html", page.encode())
+    shown = client.get(client.get(f"/docs/{doc}/state").json()["frame"]).text
+    assert '"runs": [{"h": 0, "src": "항목"}]' in shown
+    d = _post(client, f"/docs/{doc}/run", {"n": 0, "old": "항목", "new": "새 <b>항목</b>"})
+    assert (d["v"], d["prev"], d["src"], d["block"]["k"]) == (1, 0, "새 <b>항목</b>", 0)
+    assert _post(client, f"/docs/{doc}/made/find", {"text": "만든 글"}) == {"found": True}
+    assert _post(client, f"/docs/{doc}/made", {"text": "만든 글", "new": "고친 글"})["v"] == 2
+    text = client.get(f"/docs/{doc}/source").json()["text"]
+    assert "<li>새 <b>항목</b><ul>" in text and 'textContent="고친 글"' in text
+    assert "Claude" in _post(client, f"/docs/{doc}/made/find", {"text": "없는 글"}, 400)["error"]
+    _post(client, f"/docs/{doc}/run", {"n": 0, "old": "옛 글", "new": "x"}, 409)
+    _post(client, f"/docs/{doc}/undo", {})
+    assert 'textContent="만든 글"' in client.get(f"/docs/{doc}/source").json()["text"]
+
+
+def test_claude_is_told_which_script_made_text_was_clicked(client):
+    doc = _upload(client)
+    sent, shown = client.app.state.agent.request_text(doc, "이거 줄여 줘", {"made": "3 / 12 장"})
+    assert "3 / 12 장" in sent and "스크립트" in sent and shown == "'3 / 12 장'"
+
+
+def test_a_page_that_goes_elsewhere_stays_in_the_preview(client):
+    page = '<html><head><meta http-equiv="refresh" content="0;url=https://example.com/"></head><body><p>글</p></body></html>'
+    doc = _upload(client, "a.html", page.encode())
+    shown = client.get(client.get(f"/docs/{doc}/state").json()["frame"]).text
+    assert 'data-hpe-http-equiv="refresh"' in shown
+    assert client.get(f"/docs/{doc}/download").content == page.encode()
+
+
+def _pages_zip() -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("index.html", '<html><body><h1>목차</h1><iframe src="slides/2.html"></iframe></body></html>')
+        for n in (10, 2):
+            z.writestr(f"slides/{n}.html", f"<html><body><h1>{n}번 장</h1></body></html>".encode("cp949"))
+        z.writestr("slides/a.png", PNG)
+    return out.getvalue()
+
+
+def test_every_html_file_of_a_zip_can_be_edited(client):
+    doc = _upload(client, "덱.zip", _pages_zip(), "application/zip")
+    state = client.get(f"/docs/{doc}/state").json()
+    assert state["pages"] == ["index.html", "slides/2.html", "slides/10.html"] and state["main"] == "index.html"
+
+    def retitle(old: str, new: str) -> None:
+        got = client.get(f"/docs/{doc}/source").json()
+        text = got["text"].replace(old, new)
+        assert _post(client, f"/docs/{doc}/source", {"base": got["v"], "text": text})["changed"]
+
+    retitle("목차", "차례")
+    assert _post(client, f"/docs/{doc}/page", {"path": "slides/2.html"})["main"] == "slides/2.html"
+    state = client.get(f"/docs/{doc}/state").json()
+    assert state["encoding"] == "CP949" and state["can"] == {"undo": False, "redo": False}
+    retitle("2번 장", "둘째 장")
+    sent, _ = client.app.state.agent.request_text(doc, "제목은?", None)
+    assert "slides/2.html" in sent and "둘째 장" in sent
+    _post(client, f"/docs/{doc}/page", {"path": "index.html"})
+    inner = client.get(f"/docs/{doc}/view/slides/2.html")  # in the index's frame: as it has been edited
+    assert "둘째 장" in inner.content.decode("cp949")
+    assert "sandbox" in inner.headers["content-security-policy"]
+    assert "frame-ancestors" not in inner.headers["content-security-policy"]
+    z = zipfile.ZipFile(io.BytesIO(client.get(f"/docs/{doc}/download").content))
+    assert sorted(z.namelist()) == ["index.html", "slides/10.html", "slides/2.html", "slides/a.png"]
+    assert "차례" in z.read("index.html").decode() and "둘째 장" in z.read("slides/2.html").decode("cp949")
+    _post(client, f"/docs/{doc}/undo", {})  # each page has its own undo
+    assert "목차" in client.get(f"/docs/{doc}/source").json()["text"]
+    _post(client, f"/docs/{doc}/page", {"path": "slides/2.html"})
+    assert "둘째 장" in client.get(f"/docs/{doc}/source").json()["text"]
+    _post(client, f"/docs/{doc}/page", {"path": "slides/a.png"}, 404)
+    _post(client, f"/docs/{doc}/page", {"path": "../meta.json"}, 404)
+
+
+def test_the_editor_has_a_way_back_to_the_list(client):
+    page = client.get(f"/docs/{_upload(client)}").text
+    assert re.search(r'<a class="button small home-link" href="/"[^>]*>.*?뒤로가기</a>', page)
+    assert "data-page" not in page  # (one file: nothing to choose)

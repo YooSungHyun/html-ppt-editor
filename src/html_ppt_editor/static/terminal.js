@@ -64,8 +64,7 @@
     last = last.then(function () {
       if (data.indexOf("\r") < 0) return send({ t: "keys", d: data });
       return editor.flush(!!editor.picked()).catch(function (err) { editor.flash(err.message); }).then(function () {
-        var el = editor.picked();
-        send({ t: "pick", picked: el ? { k: el.k, key: el.key } : null });
+        send({ t: "pick", picked: editor.picked() });
         send({ t: "keys", d: data });
       });
     });

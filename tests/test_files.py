@@ -34,6 +34,8 @@ def test_html_upload_and_unedited_download_are_the_same_bytes(tmp_path):
     [
         ("a.html", b"", "빈 파일"),
         ("notes.txt", b"<p>hi</p>", "올릴 수 있습니다"),
+        ("저장한 페이지.mhtml", b"MIME-Version: 1.0", "웹페이지, 전체"),
+        ("발표.pptx", b"PK\x03\x04", "PPT"),
         ("pic.html", PNG + b"\x00" * 100, "HTML 로 보이지 않습니다"),
         ("plain.html", "그냥 글입니다. 태그가 없어요.".encode(), "HTML 로 보이지 않습니다"),
         ("x.zip", b"PK\x03\x04 not really a zip", "열 수 없습니다"),

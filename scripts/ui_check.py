@@ -12,6 +12,8 @@ Starts its own server on a free port with an empty data folder, then:
      card 5 and in the same mode
   F  a zip with a picture: the picture shows, the download is a zip
   F2 a page packed in one file that unpacks itself: it is edited like any other, and the download unpacks itself too
+  F3 text that is no block of its own: beside an icon or a list, in a button, in a Marp slide, made by a script; under a
+     pane of glass; on a page that catches every click and key; and the other HTML files of a zip, and the way back
 Screenshots go to --out. Exit code 0 when every check holds.
 usage: uv run python scripts/ui_check.py --out .harness/evidence/S10 [--no-claude]
 """
@@ -665,6 +667,93 @@ def main() -> int:
             expect(alone.locator("h1")).to_have_text("묶인 제목 고침")
             check("F2: and it unpacks itself when it is opened", alone.locator("section").count() == 2)
             alone.close()
+            # ── F3 ────────────────────────────────────────────────────
+            icon = '<svg width="16" height="16"><circle cx="8" cy="8" r="6"/></svg>'
+            hard = {
+                "loose": f'<section><h1>{icon} 아이콘 제목</h1><ul><li>윗 항목<ul><li>안쪽</li></ul></li></ul></section>',
+                "button": "<section><button onclick=\"document.title='눌림'\">단추 글</button></section>",
+                "marp": '<div class="marpit">' + "".join(
+                    f'<svg data-marpit-svg viewBox="0 0 640 360"><foreignObject width="640" height="360"><section><h1>마프 {n}</h1></section></foreignObject></svg>'
+                    for n in (1, 2)) + "</div>",
+                "made": '<div id="d"></div><script>const s=[{t:"배열 제목"},{t:"둘째 제목"}];'
+                        'd.innerHTML=s.map(x=>`<section><h1>${x.t}</h1></section>`).join("")</script>',
+                "glass": '<section><h1>덮인 제목</h1></section><div style="position:fixed;inset:0;z-index:9"></div>',
+                "catch": "<section><h1>가로챈 제목</h1></section><script>['click','mousedown','keydown','selectstart'].forEach("
+                         "t=>addEventListener(t,e=>{e.preventDefault();e.stopImmediatePropagation()},true))</script>",
+            }  # fmt: skip
+            spots = [
+                ("loose", "아이콘 제목"), ("loose", "윗 항목"), ("button", "단추 글"), ("marp", "마프 1"),
+                ("made", "둘째 제목"), ("glass", "덮인 제목"), ("catch", "가로챈 제목"),
+            ]  # fmt: skip
+
+            def click_text(words):
+                # a person's click on the last letters of a text (a locator's click would look for an element of its own)
+                fr = next(x for x in page.frames if "/view/" in x.url and x.parent_frame == page.main_frame)
+                at = fr.evaluate(
+                    """(words) => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                    for (let n; (n = w.nextNode());) { const i = n.data.indexOf(words);
+                      if (i < 0 || n.parentElement.closest('script,style')) continue;
+                      const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + words.length);
+                      const q = r.getBoundingClientRect(); return [q.right - 3, q.top + q.height / 2]; } }""",
+                    words,
+                )
+                box = page.locator("iframe[data-frame]").bounding_box()
+                page.mouse.click(box["x"] + at[0], box["y"] + at[1])
+
+            for name, words in spots:
+                one = Path(data) / f"hard-{name}.html"
+                one.write_text(
+                    f'<!doctype html><html><head><meta charset="utf-8"><title>{name}</title></head><body>{hard[name]}</body></html>',
+                    encoding="utf-8",
+                )
+                page.goto(base + "/")
+                page.set_input_files("input[type=file]", str(one))
+                page.wait_for_url("**/docs/*")
+                expect(page.locator("iframe[data-frame][data-ready]")).to_be_attached(timeout=15000)
+                page.wait_for_timeout(300)
+                click_text(words)
+                expect(page.locator("iframe[data-frame]").content_frame.locator(".hpe-editing")).to_be_attached(timeout=5000)
+                page.keyboard.press("End")
+                page.keyboard.type(" 새 글", delay=10)
+                page.click('[data-cmd="save"]')
+                expect(page.locator("[data-ver]")).to_have_text("판 1", timeout=15000)
+                page.wait_for_timeout(600)
+                doc_url = page.url
+                took = page.evaluate("async (u) => await (await fetch(u + '/download')).text()", doc_url)
+                seen_now = page.locator("iframe[data-frame]").content_frame.locator("body").inner_text()
+                check(
+                    f"F3: {name}: '{words}' is typed in where it stands, and nothing else changes",
+                    took == one.read_text("utf-8").replace(words, words + " 새 글") and words + " 새 글" in seen_now,
+                    seen_now[:80],
+                )
+                if name == "marp":
+                    check("F3: the slides of a Marp deck are counted", page.locator("[data-slide-at]").inner_text() == "1 / 2")
+            pages_zip = Path(data) / "pages.zip"
+            with zipfile.ZipFile(pages_zip, "w") as z:
+                z.writestr("index.html", '<html><body><h1>목차</h1><iframe src="slides/1.html"></iframe></body></html>')
+                z.writestr("slides/1.html", "<html><body><h1>첫 파일</h1></body></html>")
+            page.goto(base + "/")
+            page.set_input_files("input[type=file]", str(pages_zip))
+            page.wait_for_url("**/docs/*")
+            expect(page.locator("iframe[data-frame][data-ready]")).to_be_attached(timeout=15000)
+            with page.expect_navigation():
+                page.select_option("[data-page]", "slides/1.html")
+            expect(page.locator("iframe[data-frame][data-ready]")).to_be_attached(timeout=15000)
+            page.wait_for_timeout(300)
+            click_text("첫 파일")
+            page.keyboard.press("End")
+            page.keyboard.type(" 고침")
+            doc_url = page.url
+            page.click(".home-link")  # 뒤로가기: what is being typed is saved first
+            page.wait_for_url(base + "/")
+            check("F3: 뒤로가기 goes to the list", page.locator("h1").inner_text() == "HTML 고치기")
+            page.goto(doc_url)
+            expect(page.locator("iframe[data-frame][data-ready]")).to_be_attached(timeout=15000)
+            with page.expect_navigation():
+                page.select_option("[data-page]", "index.html")
+            inner = page.locator("iframe[data-frame]").content_frame.locator("iframe").content_frame
+            expect(inner.locator("h1")).to_have_text("첫 파일 고침", timeout=15000)
+            check("F3: another file of the zip was edited, and the index shows it in its frame", True)
             # ── H ─────────────────────────────────────────────────────
             over_file = Path(data) / "overflow.html"
             over_file.write_text(OVERFLOW, encoding="utf-8")

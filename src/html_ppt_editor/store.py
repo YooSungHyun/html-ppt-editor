@@ -5,7 +5,8 @@
         original.bin     the bytes that were uploaded (a .html, or the .zip)
         files/           the zip's entries, as uploaded (only for a zip; pictures swapped in later go here too)
         parts/           the pictures and fonts that were packed in the document, by uuid (only for a bundle.py file)
-        versions/<n>.html  every version of the document text, UTF-8 (the download re-encodes it as uploaded)
+        versions/<n>.html  every version of the document text, UTF-8 (the download re-encodes it as uploaded); of a zip
+                         with several HTML files, the versions of every page that was opened, numbered together
         events.jsonl     the conversation and everything that happened, one JSON object per line
         lock             held while anything is written
 
@@ -243,6 +244,42 @@ class Store:
             meta["head"] = len(meta["hist"]) - 1
             _write(root / "versions" / f"{entry['n']}.html", new.encode("utf-8"))
             return self._save(meta), said, True
+
+    # ── the pages of a zip with several HTML files ──
+    # One page is open at a time: the record's main, hist, head … are that page's. What they were for the others that
+    # have been opened is kept in meta["pages"], so each page has its own undo.
+    PAGE = ("main", "encoding", "bom", "bundle", "hist", "head", "check", "view")
+
+    def others(self, doc_id: str, meta: dict) -> dict[str, tuple[dict, str]]:
+        """The pages opened before and not open now: path → (their record, their current text)."""
+        return {p: (m, self.current(doc_id, m)) for p, m in (meta.get("pages") or {}).items() if p != meta["main"]}
+
+    def turn_page(self, doc_id: str, path: str, read: Callable[[bytes], tuple[str, dict, Bundle | None]]) -> dict:
+        """Open another HTML file of the zip. read(its bytes) → (text, {"encoding", "bom"}, what was packed in it) is
+        asked the first time."""
+        with self.locked(doc_id):
+            meta = self.get(doc_id)
+            if meta["status"] in ACTIVE:
+                raise Busy("Claude 가 고치는 중입니다 — 끝나거나 멈춘 뒤에 다른 파일을 여세요.")
+            if path == meta["main"]:
+                return meta
+            root = self.dir(doc_id)
+            pages = meta.get("pages") or {}
+            pages[meta["main"]] = {key: meta.get(key) for key in self.PAGE}
+            page = pages.pop(path, None)
+            if page is None:
+                file = root / "files" / path
+                if not file.is_file():
+                    raise NotFound("zip 안에 그 파일이 없습니다.")
+                text, how, bundle = read(file.read_bytes())
+                for uuid, (_, data) in (bundle.parts if bundle else {}).items():
+                    _write(root / "parts" / uuid, data)
+                meta["seq"] += 1
+                _write(root / "versions" / f"{meta['seq']}.html", text.encode("utf-8"))
+                first = {"n": meta["seq"], "by": "upload", "turn": 0, "at": now(), "what": "올린 원본"}
+                page = {"main": path, "bundle": bundle.meta() if bundle else None, "hist": [first], "head": 0, **how}
+            meta.update({key: page.get(key) for key in self.PAGE}, pages=pages)
+            return self._save(meta)
 
     # ── undo / redo ──
     @staticmethod
